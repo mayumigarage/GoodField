@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>効果音の照合 - GoodField</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>効果音の照合</h1>
+    <span id="progress"></span>
+    <label><input type="checkbox" id="autoplay" checked> 選んだら自動で再生</label>
+    <label>音量 <input type="range" id="volume" min="0" max="1" step="0.05" value="0.8"></label>
+    <button id="undo" type="button">元に戻す (Z)</button>
+    <button id="export" type="button">書き出し</button>
+    <button id="import" type="button">読み込み</button>
+    <input type="file" id="import-file" accept=".json,application/json" hidden>
+    <span id="save-status" role="status"></span>
+  </header>
+  <div id="setup">
+    <div class="row">
+      <button id="sound-pick" type="button">音のフォルダ（asetts）を選ぶ</button>
+      <input type="file" id="sound-folder" webkitdirectory multiple hidden>
+      <span id="sound-status">音はサーバーに送られません。zipは先に展開してください</span>
+    </div>
+    <form id="share-form" class="row">
+      <label>合言葉 <input type="password" id="passphrase" autocomplete="off"></label>
+      <button id="join" type="submit">共有に参加</button>
+      <span id="share-status" role="status"></span>
+    </form>
+  </div>
+  <div id="layout">
+    <nav id="slot-list" aria-label="60の登録枠"></nav>
+    <main>
+      <section id="slot-panel">
+        <div id="reference">
+          <video id="video" preload="auto" playsinline></video>
+          <p id="reference-note"></p>
+          <label class="file">音声付きの動画を選ぶ
+            <input type="file" id="reference-file" accept="video/*,audio/*">
+          </label>
+        </div>
+        <div id="slot-info">
+          <h2 id="slot-title"></h2>
+          <p id="slot-meta"></p>
+          <div class="row">
+            <button id="play-video" type="button">動画の区間を再生 (V)</button>
+            <button id="play-game" type="button">今のゲーム音 (G)</button>
+            <button id="compare" type="button">聞き比べ (C)</button>
+          </div>
+          <h3>登録枠</h3>
+          <ul id="registered"></ul>
+        </div>
+      </section>
+      <section id="toolbar">
+        <div class="row">
+          <button id="tab-open" type="button">候補</button>
+          <button id="tab-excluded" type="button">除外した音</button>
+          <label>並び順
+            <select id="sort">
+              <option value="score">似ている順</option>
+              <option value="name">名前順</option>
+              <option value="duration">短い順</option>
+            </select>
+          </label>
+          <label>名前 <input type="search" id="search" placeholder="例: hit, tm2_"></label>
+          <label>長さ <input type="number" id="max-duration" min="0" step="0.1" placeholder="上限"> 秒まで</label>
+        </div>
+        <div class="row">
+          <span id="sources"></span>
+          <span id="count"></span>
+          <button id="bulk" type="button"></button>
+        </div>
+      </section>
+      <ol id="candidates"></ol>
+      <button id="more" type="button">さらに表示</button>
+    </main>
+  </div>
+  <footer>
+    ↑↓ (K/J) 選んで再生 ／ Space もう一度 ／ <b>X この枠から除外</b> ／ Shift+X 全部の枠から除外 ／
+    <b>Enter 登録・解除</b> ／ Z 元に戻す ／ ←→ 枠を移動 ／ V 動画 ／ G ゲーム音 ／ C 聞き比べ
+  </footer>
+  <script src="data.generated.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

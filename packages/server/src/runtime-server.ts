@@ -45,6 +45,13 @@ import {
   RuntimeMatchService
 } from "./runtime-match.ts";
 import { FixedWindowRateLimiter } from "./security.ts";
+import {
+  createSoundBoardHttpHandler,
+  DEFAULT_SOUND_BOARD_KEY_SHA256,
+  SOUND_BOARD_ROUTE,
+  SoundBoard,
+  soundBoardKeyHash
+} from "./sound-board.ts";
 
 const COMMAND_ROUTE =
   /^\/(?:api\/)?matches\/[^/]+\/commands\/?$/u;
@@ -80,6 +87,7 @@ export type GoodFieldServerOptions = {
   allowedOrigins?: readonly string[];
   maxWebSocketConnections?: number;
   onFatalError?: (error: Error) => void;
+  soundBoardPassphrase?: string;
 };
 
 export type GoodFieldServerAddress = {
@@ -210,6 +218,9 @@ function staticCandidate(
   if (decodedPath === "/") {
     return containedFile(staticDirectory, "index.html");
   }
+  if (decodedPath === "/sound-matcher/") {
+    return containedFile(staticDirectory, "sound-matcher/index.html");
+  }
   if (decodedPath.startsWith("/assets/")) {
     const relativePath = decodedPath.slice("/assets/".length);
     if (
@@ -327,6 +338,9 @@ export class GoodFieldServer {
   >;
   readonly #roomHandler: ReturnType<
     typeof createOnlineRoomHttpHandler
+  >;
+  readonly #soundBoardHandler: ReturnType<
+    typeof createSoundBoardHttpHandler
   >;
   readonly #connectionCounts = new Map<string, number>();
   readonly #webSocketRateLimiter = new FixedWindowRateLimiter({
@@ -471,6 +485,12 @@ export class GoodFieldServer {
           }
         }
       }
+    );
+    this.#soundBoardHandler = createSoundBoardHttpHandler(
+      new SoundBoard(),
+      options.soundBoardPassphrase === undefined
+        ? DEFAULT_SOUND_BOARD_KEY_SHA256
+        : soundBoardKeyHash(options.soundBoardPassphrase)
     );
     this.#commandHandler = createGameCommandHttpHandler(
       this.commandApi,
@@ -713,9 +733,18 @@ export class GoodFieldServer {
     response: ServerResponse
   ): Promise<void> {
     this.#metrics.requests += 1;
+    const pathname = new URL(
+      request.url ?? "/",
+      "http://localhost"
+    ).pathname;
+    // The sound matching page plays files the visitor picked, as blob: URLs.
+    const mediaSource = pathname.startsWith("/sound-matcher/")
+      ? "media-src 'self' blob:; "
+      : "";
     response.setHeader(
       "content-security-policy",
       "default-src 'self'; connect-src 'self' ws: wss:; " +
+        mediaSource +
         "img-src 'self' data:; style-src 'self' 'unsafe-inline'; " +
         "script-src 'self'; object-src 'none'; base-uri 'none'; " +
         "frame-ancestors 'none'; form-action 'self'"
@@ -724,10 +753,17 @@ export class GoodFieldServer {
     response.setHeader("referrer-policy", "no-referrer");
     response.setHeader("x-content-type-options", "nosniff");
     response.setHeader("x-frame-options", "DENY");
-    const pathname = new URL(
-      request.url ?? "/",
-      "http://localhost"
-    ).pathname;
+    // Relative links in the page need the trailing slash.
+    if (pathname === "/sound-matcher") {
+      response.statusCode = 308;
+      response.setHeader("location", "/sound-matcher/");
+      response.end();
+      return;
+    }
+    if (pathname === SOUND_BOARD_ROUTE) {
+      await this.#soundBoardHandler(request, response);
+      return;
+    }
     if (
       pathname === "/health" ||
       pathname === "/health/live" ||
@@ -1095,6 +1131,9 @@ export function createGoodFieldServerFromEnvironment(
     ...(process.env.GOODFIELD_ROOM_SECRET === undefined
       ? {}
       : { roomSecret: process.env.GOODFIELD_ROOM_SECRET }),
+    ...(process.env.GOODFIELD_SOUND_BOARD_PASSPHRASE === undefined
+      ? {}
+      : { soundBoardPassphrase: process.env.GOODFIELD_SOUND_BOARD_PASSPHRASE }),
     secureCookies:
       process.env.GOODFIELD_COOKIE_SECURE === "true" ||
       publicOrigin?.startsWith("https://") === true,

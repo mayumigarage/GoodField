@@ -12,6 +12,7 @@
     "build": "tsc -p tsconfig.build.json && node scripts/copy-static.mjs",
     "start": "node --enable-source-maps dist/packages/server/src/runtime-entry.js",
     "smoke:start": "node scripts/smoke-built-server.mjs",
+    "sounds:build": "node tools/sound-matcher/build.mjs",
     "test:smoke": "npm run build && npm run smoke:start",
     "typecheck": "tsc --noEmit",
     "lint": "node scripts/lint.mjs",

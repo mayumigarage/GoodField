@@ -2,3 +2,4 @@ dist/
 .goodfield/
 node_modules/
 .tmp/
+tools/sound-matcher/passphrase.local.txt
