@@ -16,7 +16,8 @@ import type {
 import { handleCommand } from "./engine.ts";
 import {
   commandRejectedAudit,
-  effectChainAbortedAudit
+  effectChainAbortedAudit,
+  withStoredDeck
 } from "./persistence.ts";
 import type {
   MatchPersistence,
@@ -397,8 +398,10 @@ export class GameCommandApi {
     if (!this.#persistence) {
       throw new Error("Match persistence is not configured");
     }
-    const persisted = this.#persistence.loadMatch(matchId);
-    if (!persisted) return null;
+    const loaded = this.#persistence.loadMatch(matchId);
+    if (!loaded) return null;
+    // Injected stores may return matches saved before decks existed.
+    const persisted = { ...loaded, state: withStoredDeck(loaded.state) };
     this.#matches.set(matchId, persisted.state);
     this.#notifyMatchEvents(persisted.state, []);
     return persisted;

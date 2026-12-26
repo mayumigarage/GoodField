@@ -75,6 +75,7 @@
 type MatchState = {
   matchId: string;
   rulesetVersion: string;
+  deck: DeckPreset; // CARD_SCHEMA.md 3章・6章
   phase: GamePhase;
   roundActionCount: number;
   endTimeThreshold: number | null;
@@ -1334,7 +1335,7 @@ type GameEvent =
 1. 互換対象は2026-07-24時点の現行Web版へ固定する。
 2. 公式実装の乱数列ではなく、確率、処理順、結果を互換対象とする。
 3. 表示テキストはカード定義から分離し、効果互換を維持したまま差し替え可能にする。
-4. カスタムカードと標準外タイミングは初回リリース範囲外とする。
+4. カスタムカードと標準外タイミングは初回リリース範囲外とする。その後の拡張は `CARD_SCHEMA.md` で定める。
 5. オンライン切断時は入力期限（持ち時間50秒＋演出猶予15秒）の後にCPU代行へ移し、修行は入力期限なしとする。
 6. 初回リリースは2～9人個人戦とし、チーム戦固有の勝敗表示は対象外とする。
 
@@ -1409,6 +1410,6 @@ type GameEvent =
 1. `GAME_UI_FLOW_SPEC.md`: ゲームロジックとUIロジックの境界、画面状態、入力、UI遷移。
 2. `BATTLE_SYSTEM_SPEC.md`: 行動宣言、攻撃列、反応連鎖、ダメージ、補充、ターン終了時自動効果の規範解決順とFlash版差分。
 3. `STANDARD_CARD_POOL.md`: 8.6節の規範表を機械可読なカード定義へ分離する場合の派生仕様。
-4. `CARD_SCHEMA.md`: カスタムカードJSONと許可する効果命令。
+4. `CARD_SCHEMA.md`: デッキプリセット、カスタムカードJSON、許可する効果命令。
 5. `PROTOCOL.md`: WebSocketコマンド、イベント、再接続。
 6. `GOLDEN_TESTS.md`: 現行Web版との比較シナリオ。

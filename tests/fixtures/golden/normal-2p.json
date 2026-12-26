@@ -8070,6 +8070,963 @@
     "matchId": "golden-normal-2p",
     "rulesetVersion": "GOODFIELD_RULESET_2026_07_25",
     "cardPoolVersion": "OFFICIAL_WEB_2026_07_24",
+    "deck": {
+      "schemaVersion": 1,
+      "presetId": "official-standard",
+      "name": "標準",
+      "description": "標準のカードと出やすさ",
+      "cardPoolVersion": "OFFICIAL_WEB_2026_07_24",
+      "cards": [
+        {
+          "cardDefinitionId": "absorption",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "abyss-dart",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "amber-breastplate",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "angel-armor",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "angel-axe",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "angel-bow",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "angel-cap",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "angel-gauntlet",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "angel-knife",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "angel-shield",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "angel-sword",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "aqua-glove",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "aqua-shoes",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "ascension-bow",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "aura",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "avalanche",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "battle-ball",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "beautiful-glasswork",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "bedrock",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "big-tree",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "blaze-blade",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "blowgun",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "bogus-spear",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "boomerang",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "bouncing-sword",
+          "weight": 7
+        },
+        {
+          "cardDefinitionId": "bronze-club",
+          "weight": 3
+        },
+        {
+          "cardDefinitionId": "bur-nut",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "burning-jacket",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "burning-shield",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "buy",
+          "weight": 20
+        },
+        {
+          "cardDefinitionId": "chain-sickle",
+          "weight": 7
+        },
+        {
+          "cardDefinitionId": "chill-cup",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "cliff-hammer",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "cobra",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "core-barrier",
+          "weight": 2
+        },
+        {
+          "cardDefinitionId": "core-protector",
+          "weight": 2
+        },
+        {
+          "cardDefinitionId": "crossbow",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "crystal-board",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "dangerous-mortar",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "dangerous-pestle",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "dark-cloud",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "darkness",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "death-s-scythe",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "diamond-sword",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "direct-smash-axe",
+          "weight": 4
+        },
+        {
+          "cardDefinitionId": "dragon-claws",
+          "weight": 3
+        },
+        {
+          "cardDefinitionId": "dream",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "dream-mallet",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "dreaming-hat",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "elbow-sack",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "energy-armor",
+          "weight": 4
+        },
+        {
+          "cardDefinitionId": "energy-helm",
+          "weight": 4
+        },
+        {
+          "cardDefinitionId": "evil-broadsword",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "exchange",
+          "weight": 20
+        },
+        {
+          "cardDefinitionId": "fever-mask",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "final-tusk",
+          "weight": 8
+        },
+        {
+          "cardDefinitionId": "fire-crossbow",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "fire-dragon-s-horn",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "fire-shower",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "fire-whip",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "fireball",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "flame",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "flame-boots",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "flame-cup",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "flame-helm",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "flame-mail",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "flame-shield",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "flaming-roll",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "flare-axe",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "flash",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "flash-dagger",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "fog",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "fog-fan",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "fog-gun",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "forest-shield",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "frozen-hammer",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "galaxy-geyser",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "gale-sword",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "ghost-sword",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "glaive-classic",
+          "weight": 8
+        },
+        {
+          "cardDefinitionId": "glittering-dress",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "god-shield",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "god-sword",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "goddess-s-soap",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "gold-club",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "goodbye-sword",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "gravity-mace",
+          "weight": 4
+        },
+        {
+          "cardDefinitionId": "grove-shield",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "guardian-pot",
+          "weight": 3
+        },
+        {
+          "cardDefinitionId": "hard-hammer",
+          "weight": 8
+        },
+        {
+          "cardDefinitionId": "hatchet",
+          "weight": 6
+        },
+        {
+          "cardDefinitionId": "heart-dew",
+          "weight": 8
+        },
+        {
+          "cardDefinitionId": "heart-flower",
+          "weight": 8
+        },
+        {
+          "cardDefinitionId": "heart-shell",
+          "weight": 6
+        },
+        {
+          "cardDefinitionId": "heat-haze-armor",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "heaven-herb",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "heaven-wind",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "hell-scissors",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "hexagon-doom",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "holy-sword",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "horror-wheel",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "ice",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "ice-age",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "ice-armor",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "ice-boots",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "ice-helm",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "ice-shield",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "icicle",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "iron-armor",
+          "weight": 8
+        },
+        {
+          "cardDefinitionId": "iron-gauntlet",
+          "weight": 8
+        },
+        {
+          "cardDefinitionId": "iron-shield",
+          "weight": 8
+        },
+        {
+          "cardDefinitionId": "jet-yo-yo",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "jinn-s-rocking-horse",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "jupiter-ring",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "justice-lance",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "killer-fork",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "laurel-wreath",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "leaf-shuriken",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "leather-cap",
+          "weight": 10
+        },
+        {
+          "cardDefinitionId": "leather-clothes",
+          "weight": 10
+        },
+        {
+          "cardDefinitionId": "legendary-scabbard",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "light-orb",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "lightning-kids",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "magical-stick",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "magma",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "mars-ring",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "mature-rubber-bow",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "mercury-ring",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "meteor",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "mirage",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "moonlight-armor",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "moonlight-axe",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "moonlight-helm",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "moonlight-shield",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "mudflow",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "neolithic-tomahawk",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "neptune-ring",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "nocturnal-broom",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "ogre-s-armor",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "ogre-s-gauntlet",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "ogre-s-helm",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "ogre-s-shoes",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "ouch-knife",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "oversize-snowball",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "paleolithic-javelin",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "petit-saturn",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "piece-of-brightness",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "plant-cup",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "plate-of-strike",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "pluto-ring",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "power-halberd",
+          "weight": 7
+        },
+        {
+          "cardDefinitionId": "pri-pri-pricker",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "psychic-card",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "punch",
+          "weight": 5
+        },
+        {
+          "cardDefinitionId": "rain-deity-s-saber",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "rainbow-curtain",
+          "weight": 3
+        },
+        {
+          "cardDefinitionId": "real-ghost-sword",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "reflection-sword",
+          "weight": 3
+        },
+        {
+          "cardDefinitionId": "release",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "resin-knit-robe",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "rock",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "rock-cup",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "romance-fragrance",
+          "weight": 4
+        },
+        {
+          "cardDefinitionId": "romance-water",
+          "weight": 4
+        },
+        {
+          "cardDefinitionId": "sacred-tree-gauntlet",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "saturn-ring",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "saver-rod",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "saw-boom-boom",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "sell",
+          "weight": 20
+        },
+        {
+          "cardDefinitionId": "severe-gale-sword",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "shadow-hand",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "shining-high-heels",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "silver-club",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "sky-armor",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "sky-boots",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "sky-gauntlet",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "sky-harpoon",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "sky-helm",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "sky-shield",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "slate",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "smile-dew",
+          "weight": 12
+        },
+        {
+          "cardDefinitionId": "smile-flower",
+          "weight": 12
+        },
+        {
+          "cardDefinitionId": "smile-shell",
+          "weight": 12
+        },
+        {
+          "cardDefinitionId": "smoke",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "snow-mask",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "snow-mitten",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "song",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "spark-bag",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "sparkle-glove",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "spear-in-fine-view",
+          "weight": 4
+        },
+        {
+          "cardDefinitionId": "spiked-belt",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "spiritual-doll",
+          "weight": 2
+        },
+        {
+          "cardDefinitionId": "spiritual-hood",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "spiritual-sash",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "spiritual-socks",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "spiritual-staff",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "spring",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "star-staff",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "steel-armor",
+          "weight": 6
+        },
+        {
+          "cardDefinitionId": "steel-gauntlet",
+          "weight": 6
+        },
+        {
+          "cardDefinitionId": "steel-helm",
+          "weight": 6
+        },
+        {
+          "cardDefinitionId": "steel-shield",
+          "weight": 6
+        },
+        {
+          "cardDefinitionId": "strength-powder",
+          "weight": 2
+        },
+        {
+          "cardDefinitionId": "string-of-fate",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "sun-amulet",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "super-mirror",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "sword-shield",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "sword-ware",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "terra-armor",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "terra-gauntlet",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "terra-helm",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "terra-shoes",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "thorn-whip",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "thump-thump-tear",
+          "weight": 2
+        },
+        {
+          "cardDefinitionId": "thunder",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "tone",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "top-of-combat",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "torch",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "treasure",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "turbulence",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "unknown-feather",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "uranus-ring",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "venus-ring",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "vine-shoot",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "violent-flail",
+          "weight": 3
+        },
+        {
+          "cardDefinitionId": "wall",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "wand-of-ignition",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "wand-of-mystic-water",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "warrior-s-bow",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "water-dragon-s-horn",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "waterfall",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "whip",
+          "weight": 4
+        },
+        {
+          "cardDefinitionId": "wind",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "wind-talons",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "wonder-sword",
+          "weight": 7
+        },
+        {
+          "cardDefinitionId": "wood-shield",
+          "weight": 1
+        },
+        {
+          "cardDefinitionId": "wooden-sword",
+          "weight": 1
+        }
+      ]
+    },
     "mode": "TRAINING",
     "phase": "MATCH_ENDED",
     "revision": 486,

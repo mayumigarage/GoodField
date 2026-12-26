@@ -9,11 +9,16 @@ import {
   CARD_DEFINITIONS_BY_ID,
   CARD_POOL_VERSION,
   DEMON_GRANT_POOL,
-  NORMAL_GRANT_POOL,
   STANDARD_CARD_DEFINITIONS,
   attackStandsAlone,
   instructionsOfKind
 } from "../../shared/src/cards.ts";
+import {
+  STANDARD_DECK_PRESET,
+  deckGrantPool,
+  validateDeckPreset
+} from "../../shared/src/deck-preset.ts";
+import type { DeckPreset } from "../../shared/src/deck-preset.ts";
 import {
   INITIAL_HAND_SIZE,
   INITIAL_HP,
@@ -800,7 +805,7 @@ function drawDreamDisguise(
 ): string | null {
   if (!DREAM_DISGUISABLE_CATEGORIES.has(definition.category)) return null;
   const signature = dreamUsageSignature(definition);
-  const candidates = NORMAL_GRANT_POOL.filter(
+  const candidates = deckGrantPool(context.state.deck).filter(
     ({ value }) =>
       value.cardDefinitionId !== definition.cardDefinitionId &&
       dreamUsageSignature(value) === signature
@@ -844,7 +849,7 @@ function grantStandardArtifact(
   const oldHandIds = player.hand.map(({ instanceId }) => instanceId);
   const selection = drawWeighted(
     context.state.rng,
-    NORMAL_GRANT_POOL,
+    deckGrantPool(context.state.deck),
     "CARD_GRANT",
     context.state.eventSequence + 1
   );
@@ -1087,6 +1092,14 @@ function resolveNormalGrant(
   });
 }
 
+function matchDeck(input: CreateMatchInput): DeckPreset {
+  const validation = validateDeckPreset(input.deck ?? STANDARD_DECK_PRESET);
+  if (!validation.ok) {
+    throw new Error(`Invalid deck preset: ${validation.errors.join("; ")}`);
+  }
+  return validation.preset;
+}
+
 function emptyState(input: CreateMatchInput): MatchState {
   const mode = input.mode ?? "TRAINING";
   const players: Record<string, PlayerState> = {};
@@ -1112,6 +1125,7 @@ function emptyState(input: CreateMatchInput): MatchState {
     matchId: input.matchId,
     rulesetVersion: RULESET_VERSION,
     cardPoolVersion: CARD_POOL_VERSION,
+    deck: matchDeck(input),
     mode,
     phase: "INITIALIZING",
     revision: 0,

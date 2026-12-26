@@ -238,6 +238,7 @@ export type RealtimeMatchMessage =
 
 export type PublicMatchState = Omit<
   MatchState,
+  | "deck"
   | "players"
   | "rng"
   | "randomLog"

@@ -1,4 +1,5 @@
 import type { Calamity, Element } from "./card-types.ts";
+import type { DeckPreset } from "./deck-preset.ts";
 import type { RandomEvent, RngState } from "./rng.ts";
 
 export const RULESET_VERSION = "GOODFIELD_RULESET_2026_07_25";
@@ -202,6 +203,8 @@ export type MatchState = {
   matchId: string;
   rulesetVersion: string;
   cardPoolVersion: string;
+  /** The match owns these contents; later preset edits never reach it. */
+  deck: DeckPreset;
   mode: MatchMode;
   phase: GamePhase;
   revision: number;
@@ -239,6 +242,8 @@ export type CreateMatchInput = {
   players: PlayerSetup[];
   mode?: MatchMode;
   endTimeThreshold?: EndTimeThreshold | null;
+  /** Defaults to the official standard deck. */
+  deck?: DeckPreset;
   now?: string;
 };
 

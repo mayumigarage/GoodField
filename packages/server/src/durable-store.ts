@@ -3,6 +3,10 @@ import type {
   GameCommand,
   MatchState
 } from "../../shared/src/model.ts";
+import {
+  assertDeckUnchanged,
+  withStoredDeck
+} from "./persistence.ts";
 import type {
   MatchPersistence,
   PersistedMatch
@@ -150,7 +154,8 @@ function parsePersistedMatch(value: unknown): PersistedMatch {
   }
   record(parsed.metadata, "match metadata");
   record(parsed.state, "match state");
-  return clone(parsed as PersistedMatch);
+  const match = clone(parsed as PersistedMatch);
+  return { ...match, state: withStoredDeck(match.state) };
 }
 
 function parseCheckpoint(value: unknown): OnlineStateCheckpoint {
@@ -281,6 +286,7 @@ implements MatchPersistence, OnlineStatePersistence {
         );
       }
       const previous = parsePersistedMatch(row.payload);
+      assertDeckUnchanged(previous.state, state);
       const payload = matchPayload(
         state,
         [...previous.commands, ...commands],

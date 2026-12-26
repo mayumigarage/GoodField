@@ -7,7 +7,9 @@ import {
   writeFileSync
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
+import { STANDARD_DECK_PRESET } from "../../shared/src/deck-preset.ts";
 import type {
   DomainEvent,
   GameCommand,
@@ -138,6 +140,23 @@ function clone<T>(value: T): T {
   return structuredClone(value);
 }
 
+/** Matches stored before decks existed were all played with the standard deck. */
+export function withStoredDeck(
+  state: Omit<MatchState, "deck"> & Partial<Pick<MatchState, "deck">>
+): MatchState {
+  return { ...state, deck: state.deck ?? clone(STANDARD_DECK_PRESET) };
+}
+
+/** Key order is ignored because jsonb storage does not preserve it. */
+export function assertDeckUnchanged(
+  persisted: MatchState,
+  next: MatchState
+): void {
+  if (!isDeepStrictEqual(persisted.deck, next.deck)) {
+    throw new Error("Persisted match deck cannot change");
+  }
+}
+
 function eventLogIsContiguous(
   events: readonly DomainEvent[],
   afterEventSeq: number
@@ -263,6 +282,7 @@ export class FileMatchPersistence implements MatchPersistence {
     ) {
       throw new Error("Persisted match identity cannot change");
     }
+    assertDeckUnchanged(persisted.state, state);
     assertStateMatchesEvents(
       state,
       events,
@@ -333,7 +353,7 @@ export class FileMatchPersistence implements MatchPersistence {
       seed: created.seed,
       commands: clone(commands),
       events: clone(events),
-      state: clone(state)
+      state: clone(withStoredDeck(state))
     };
   }
 
