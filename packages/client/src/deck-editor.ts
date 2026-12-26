@@ -3,7 +3,15 @@ import {
   NORMAL_GRANT_POOL
 } from "../../shared/src/cards.ts";
 import type { CardCategory } from "../../shared/src/card-types.ts";
-import type { CustomCard } from "../../shared/src/custom-card.ts";
+import {
+  checkCustomCards,
+  MAX_CUSTOM_CARD_NAME_LENGTH,
+  MAX_CUSTOM_CARDS
+} from "../../shared/src/custom-card.ts";
+import type {
+  CustomCard,
+  CustomCardCategory
+} from "../../shared/src/custom-card.ts";
 import {
   CUSTOM_DECK_PRESET_SCHEMA_VERSION,
   DECK_PRESET_SCHEMA_VERSION,
@@ -13,6 +21,17 @@ import {
 } from "../../shared/src/deck-preset.ts";
 import type { DeckPreset } from "../../shared/src/deck-preset.ts";
 import {
+  cardText,
+  customCardSummary,
+  renderCustomCardArt
+} from "./card-view.ts";
+import {
+  customCardForm,
+  newCustomCardForm,
+  openCustomCardDialog
+} from "./custom-card-editor.ts";
+import {
+  createCustomCardId,
   createUserDeckId,
   deleteUserDeck,
   exportDeckText,
@@ -24,12 +43,13 @@ import {
 } from "./deck-store.ts";
 import type { DeckStorage, UserDecks } from "./deck-store.ts";
 import {
+  CUSTOM_CARD_MARK,
   DECK_CATEGORIES,
   DECK_ISSUE_TEXT,
-  deckCardText,
   deckShareText,
   escapeHtml,
   renderDeckOptions,
+  sameCustomCards,
   selectableDeck
 } from "./deck-view.ts";
 
@@ -47,14 +67,14 @@ export type DeckEditorGroup = {
   cards: readonly DeckEditorCard[];
 };
 
-/** Every card a deck can contain, in catalog order within its category. */
+/** Every standard card a deck can contain, in catalog order within its category. */
 export const DECK_EDITOR_GROUPS: readonly DeckEditorGroup[] =
   DECK_CATEGORIES.map(({ category, label }) => ({
     category,
     label,
     cards: NORMAL_GRANT_POOL
       .filter(({ value }) => value.category === category)
-      .map(({ key }) => ({ cardDefinitionId: key, ...deckCardText(key) }))
+      .map(({ key }) => ({ cardDefinitionId: key, ...cardText(key) }))
   }));
 
 /** A weight is null while its input holds something that is not a weight. */
@@ -68,7 +88,7 @@ export type DeckDraft = {
   weights: DeckWeights;
   /** The copied deck, or the saved contents when editing an own deck. */
   sourceWeights: ReadonlyMap<string, number>;
-  /** Kept as they are, because this editor cannot change them yet. */
+  /** Also those with weight 0, which are kept as drafts. */
   customCards: readonly CustomCard[];
 };
 
@@ -97,6 +117,24 @@ function deckCustomCards(deck: DeckPreset): readonly CustomCard[] {
   return deck.schemaVersion === CUSTOM_DECK_PRESET_SCHEMA_VERSION
     ? deck.customCards
     : [];
+}
+
+/** By category and name, because the saved order is that of random IDs. */
+export function sortedCustomCards(draft: DeckDraft): CustomCard[] {
+  const order = DECK_CATEGORIES.map(({ category }) => category);
+  return [...draft.customCards].sort((left, right) =>
+    order.indexOf(left.category) - order.indexOf(right.category) ||
+    left.name.localeCompare(right.name, "ja")
+  );
+}
+
+/** The standard and custom cards of a category. */
+function categoryCardIds(draft: DeckDraft, category: CardCategory): string[] {
+  const group = DECK_EDITOR_GROUPS.find((entry) => entry.category === category);
+  return [
+    ...(group?.cards ?? []),
+    ...draft.customCards.filter((card) => card.category === category)
+  ].map(({ cardDefinitionId }) => cardDefinitionId);
 }
 
 /** A name for a copy that fits the limit and is not taken yet. */
@@ -161,14 +199,78 @@ export function setDraftWeight(
   };
 }
 
+/** Adds a custom card or replaces the one with the same ID. */
+export function putCustomCard(
+  draft: DeckDraft,
+  card: CustomCard,
+  weight: number
+): DeckDraft {
+  const index = draft.customCards.findIndex(
+    ({ cardDefinitionId }) => cardDefinitionId === card.cardDefinitionId
+  );
+  if (index < 0 && draft.customCards.length >= MAX_CUSTOM_CARDS) return draft;
+  return setDraftWeight(
+    {
+      ...draft,
+      customCards: index < 0
+        ? [...draft.customCards, card]
+        : draft.customCards.with(index, card)
+    },
+    card.cardDefinitionId,
+    weight
+  );
+}
+
+export function deleteCustomCard(
+  draft: DeckDraft,
+  cardDefinitionId: string
+): DeckDraft {
+  const weights = new Map(draft.weights);
+  weights.delete(cardDefinitionId);
+  return {
+    ...draft,
+    weights,
+    customCards: draft.customCards.filter(
+      (card) => card.cardDefinitionId !== cardDefinitionId
+    )
+  };
+}
+
+/** Copies a custom card and its weight under the first free numbered name. */
+export function duplicateCustomCard(
+  draft: DeckDraft,
+  cardDefinitionId: string,
+  newCardDefinitionId: string
+): DeckDraft {
+  const original = draft.customCards.find(
+    (card) => card.cardDefinitionId === cardDefinitionId
+  );
+  if (!original || draft.customCards.length >= MAX_CUSTOM_CARDS) return draft;
+  for (let number = 2; ; number += 1) {
+    const base = [...original.name]
+      .slice(0, MAX_CUSTOM_CARD_NAME_LENGTH - String(number).length)
+      .join("");
+    const copy = {
+      ...original,
+      cardDefinitionId: newCardDefinitionId,
+      name: `${base}${number}`
+    };
+    const nameIsTaken = checkCustomCards([...draft.customCards, copy]).issues
+      .some(({ code }) =>
+        code === "CUSTOM_NAME_DUPLICATED" || code === "CUSTOM_NAME_STANDARD"
+      );
+    if (nameIsTaken) continue;
+    return putCustomCard(draft, copy, draft.weights.get(cardDefinitionId) ?? 0);
+  }
+}
+
 export function applyCategoryAction(
   draft: DeckDraft,
   category: CardCategory,
   action: DeckCategoryAction
 ): DeckDraft {
   const weights = new Map(draft.weights);
-  const group = DECK_EDITOR_GROUPS.find((entry) => entry.category === category);
-  for (const { cardDefinitionId } of group?.cards ?? []) {
+  for (const cardDefinitionId of categoryCardIds(draft, category)) {
     const current = weights.get(cardDefinitionId) ?? 0;
     weights.set(
       cardDefinitionId,
@@ -216,7 +318,7 @@ export function draftProblems(draft: DeckDraft): DeckDraftProblems {
     const others = invalidCardIds.length - 1;
     cards.push(
       `重みは0～${MAX_DECK_CARD_WEIGHT}の整数にしてください（${
-        deckCardText(firstInvalidId).name
+        cardText(firstInvalidId, draft.customCards).name
       }${others === 0 ? "" : ` ほか${others}件`}）。`
     );
   }
@@ -241,10 +343,10 @@ export function hasDraftProblems(problems: DeckDraftProblems): boolean {
 
 export function draftTotals(draft: DeckDraft): DeckDraftTotals {
   const categories = new Map(
-    DECK_EDITOR_GROUPS.map(({ category, cards }) => {
+    DECK_CATEGORIES.map(({ category }) => {
       let weight = 0;
       let cardCount = 0;
-      for (const { cardDefinitionId } of cards) {
+      for (const cardDefinitionId of categoryCardIds(draft, category)) {
         const cardWeight = draft.weights.get(cardDefinitionId) ?? 0;
         weight += cardWeight;
         if (cardWeight > 0) cardCount += 1;
@@ -263,8 +365,9 @@ export function draftTotals(draft: DeckDraft): DeckDraftTotals {
 export function isDraftChanged(draft: DeckDraft, initial: DeckDraft): boolean {
   return draft.name !== initial.name ||
     draft.description !== initial.description ||
-    DECK_EDITOR_GROUPS.some(({ cards }) =>
-      cards.some(({ cardDefinitionId }) => {
+    !sameCustomCards(draft.customCards, initial.customCards) ||
+    DECK_CATEGORIES.some(({ category }) =>
+      categoryCardIds(draft, category).some((cardDefinitionId) => {
         const [weight = 0, before = 0] = [draft, initial].map(
           ({ weights }) => weights.get(cardDefinitionId)
         );
@@ -355,7 +458,11 @@ export function renderDeckList(saved: UserDecks): string {
               <li>
                 <div>
                   <strong>${escapeHtml(deck.name)}</strong>
-                  <small>${deck.cards.length}種類</small>
+                  <small>${deck.cards.length}種類${
+                    deckCustomCards(deck).length === 0
+                      ? ""
+                      : `・自作カード${deckCustomCards(deck).length}枚`
+                  }</small>
                   <p>${escapeHtml(deck.description)}</p>
                 </div>
                 <div class="gf-deck-buttons">
@@ -387,6 +494,48 @@ export function renderDeckList(saved: UserDecks): string {
       ${renderDialog()}
     </section>
   `;
+}
+
+const CUSTOM_CARD_CATEGORIES: ReadonlyArray<{
+  category: CustomCardCategory;
+  label: string;
+}> = [
+  { category: "WEAPON", label: "武器" },
+  { category: "ARMOR", label: "防具" },
+  { category: "GOODS", label: "雑貨" }
+];
+
+export function renderCustomCardRows(draft: DeckDraft): string {
+  if (draft.customCards.length === 0) {
+    return `<li class="gf-custom-empty">まだありません。このデッキだけで使えるカードを作れます。</li>`;
+  }
+  const full = draft.customCards.length >= MAX_CUSTOM_CARDS;
+  return sortedCustomCards(draft).map((card) => {
+    const id = escapeHtml(card.cardDefinitionId);
+    const name = escapeHtml(card.name);
+    const weight = draft.weights.get(card.cardDefinitionId);
+    const action = (kind: string, label: string, attributes = ""): string =>
+      `<button type="button" data-custom-action="${kind}"${attributes}
+        aria-label="${name}：${label}">${label}</button>`;
+    return `
+      <li class="gf-custom-row" data-deck-card="${id}">
+        ${renderCustomCardArt(card, "gf-custom-row__art")}
+        <label for="deck-card-${id}">${name}${CUSTOM_CARD_MARK}</label>
+        <small id="deck-effect-${id}">${
+          escapeHtml(customCardSummary(card))
+        }</small>
+        <div class="gf-deck-buttons">
+          ${action("EDIT", "編集")}
+          ${action("DUPLICATE", "複製", full ? " disabled" : "")}
+          ${action("DELETE", "削除", ' class="gf-deck-danger"')}
+        </div>
+        <span data-deck-share></span>
+        <input type="number" min="0" max="${MAX_DECK_CARD_WEIGHT}"
+          step="1" inputmode="numeric" id="deck-card-${id}"
+          value="${weight === null ? "" : weight ?? 0}"
+          aria-describedby="deck-effect-${id}">
+      </li>`;
+  }).join("");
 }
 
 export function renderDeckEditor(draft: DeckDraft): string {
@@ -438,6 +587,24 @@ export function renderDeckEditor(draft: DeckDraft): string {
           重みが大きいほど出やすくなります。0にすると出ません。
         </p>
         <p role="status" data-deck-search-empty></p>
+        <section class="gf-custom-cards" data-custom-cards
+          aria-labelledby="custom-cards-title">
+          <header>
+            <h3 id="custom-cards-title" tabindex="-1" data-custom-heading>
+              自作カード <small data-custom-count></small>
+            </h3>
+            <div class="gf-deck-buttons" role="group"
+              aria-label="自作カードを作る">
+              ${CUSTOM_CARD_CATEGORIES.map(({ category, label }) =>
+                `<button type="button" data-custom-add="${category}">${
+                  label
+                }を作る</button>`
+              ).join("")}
+            </div>
+          </header>
+          <p role="status" data-custom-status></p>
+          <ul data-custom-list>${renderCustomCardRows(draft)}</ul>
+        </section>
         ${DECK_EDITOR_GROUPS.map(({ category, label, cards }) => `
           <section data-deck-group="${category}"
             aria-labelledby="deck-group-${category}">
@@ -477,6 +644,8 @@ export function renderDeckEditor(draft: DeckDraft): string {
         `).join("")}
       </div>
       ${renderDialog()}
+      <dialog class="gf-deck-dialog gf-custom-dialog" data-custom-dialog
+        aria-labelledby="custom-dialog-title"></dialog>
     </section>
   `;
 }
@@ -680,26 +849,52 @@ export function mountDeckManager(
       if (!child) throw new Error(`Deck editor is missing ${selector}`);
       return child;
     };
+    type CardRow = Pick<DeckEditorCard, "cardDefinitionId" | "name"> & {
+      row: HTMLElement;
+      input: HTMLInputElement;
+      share: HTMLElement;
+    };
+    /** The rows of these cards, whose weights are edited in place. */
+    const bindRows = (
+      section: HTMLElement,
+      cards: ReadonlyArray<Pick<DeckEditorCard, "cardDefinitionId" | "name">>
+    ): CardRow[] =>
+      cards.map(({ cardDefinitionId, name }) => {
+        const row = element(section, `[data-deck-card="${cardDefinitionId}"]`);
+        const input = element<HTMLInputElement>(row, "input");
+        input.addEventListener("input", () => {
+          draft = setDraftWeight(
+            draft,
+            cardDefinitionId,
+            // A number input reports text it cannot parse as an empty value.
+            input.validity.badInput ? null : parseDeckWeight(input.value)
+          );
+          refresh();
+        });
+        input.addEventListener("change", () => {
+          const weight = draft.weights.get(cardDefinitionId);
+          if (weight !== null) input.value = String(weight ?? 0);
+        });
+        return {
+          cardDefinitionId,
+          name,
+          row,
+          input,
+          share: element(row, "[data-deck-share]")
+        };
+      });
     const groups = DECK_EDITOR_GROUPS.map((group) => {
       const section = find(`[data-deck-group="${group.category}"]`);
       return {
-        ...group,
+        category: group.category,
         section,
         total: element(section, "[data-deck-group-total]"),
-        rows: group.cards.map((card) => {
-          const row = element(
-            section,
-            `[data-deck-card="${card.cardDefinitionId}"]`
-          );
-          return {
-            ...card,
-            row,
-            input: element<HTMLInputElement>(row, "input"),
-            share: element(row, "[data-deck-share]")
-          };
-        })
+        rows: bindRows(section, group.cards)
       };
     });
+    const customSection = find("[data-custom-cards]");
+    const customDialog = find<HTMLDialogElement>("[data-custom-dialog]");
+    let customRows: CardRow[] = [];
 
     const setInvalid = (input: HTMLElement, invalid: boolean): void => {
       if (invalid) input.setAttribute("aria-invalid", "true");
@@ -723,22 +918,157 @@ export function mountDeckManager(
       setText(find("[data-deck-save-error]"), "");
       setInvalid(nameInput, problems.name !== null);
       setInvalid(descriptionInput, problems.description !== null);
-      for (const { category, cards, total, rows } of groups) {
+      const refreshRow = (
+        { cardDefinitionId, row, input, share }: CardRow,
+        unusedText: string
+      ): void => {
+        const weight = draft.weights.get(cardDefinitionId) ?? 0;
+        setText(
+          share,
+          weight === 0 ? unusedText : deckShareText(weight, totals.weight)
+        );
+        setInvalid(input, problems.invalidCardIds.has(cardDefinitionId));
+        row.classList.toggle("gf-deck-card--out", weight === 0);
+      };
+      for (const { category, total, rows } of groups) {
         const sum = totals.categories.get(category);
         setText(
           total,
-          `${sum?.cardCount ?? 0} / ${cards.length}種・${
-            deckShareText(sum?.weight ?? 0, totals.weight)
-          }`
+          `${sum?.cardCount ?? 0} / ${
+            categoryCardIds(draft, category).length
+          }種・${deckShareText(sum?.weight ?? 0, totals.weight)}`
         );
-        for (const { cardDefinitionId, row, input, share } of rows) {
-          const weight = draft.weights.get(cardDefinitionId) ?? 0;
-          setText(share, deckShareText(weight, totals.weight));
-          setInvalid(input, problems.invalidCardIds.has(cardDefinitionId));
-          row.classList.toggle("gf-deck-card--out", weight === 0);
-        }
+        for (const row of rows) refreshRow(row, "0%");
+      }
+      for (const row of customRows) refreshRow(row, "下書き");
+      setText(
+        find("[data-custom-count]"),
+        `${draft.customCards.length} / ${MAX_CUSTOM_CARDS}枚`
+      );
+      for (const button of customSection.querySelectorAll<HTMLButtonElement>(
+        "[data-custom-add]"
+      )) {
+        button.disabled = draft.customCards.length >= MAX_CUSTOM_CARDS;
       }
     };
+
+    const applySearch = (): void => {
+      let matchCount = 0;
+      const searchedSections = [
+        { section: customSection, rows: customRows },
+        ...groups
+      ];
+      for (const { section, rows } of searchedSections) {
+        let groupMatches = 0;
+        for (const { name, row } of rows) {
+          row.hidden = !matchesCardSearch(name, searchInput.value);
+          if (!row.hidden) groupMatches += 1;
+        }
+        section.hidden = groupMatches === 0 &&
+          // Without a search, new cards can be made even if there are none.
+          (section !== customSection || searchInput.value.trim() !== "");
+        matchCount += groupMatches;
+      }
+      setText(
+        find("[data-deck-search-empty]"),
+        matchCount === 0 ? "見つかりませんでした。" : ""
+      );
+    };
+    const clearSearch = (): void => {
+      if (searchInput.value === "") return;
+      searchInput.value = "";
+      applySearch();
+    };
+
+    const customRowOf = (cardDefinitionId: string): CardRow | undefined =>
+      customRows.find((row) => row.cardDefinitionId === cardDefinitionId);
+    /** Rebuilds only the custom rows, after one was added or changed. */
+    const renderCustomCards = (): void => {
+      find("[data-custom-list]").innerHTML = renderCustomCardRows(draft);
+      customRows = bindRows(customSection, draft.customCards);
+      for (const { cardDefinitionId, row } of customRows) {
+        for (const button of row.querySelectorAll<HTMLButtonElement>(
+          "[data-custom-action]"
+        )) {
+          button.addEventListener("click", () =>
+            runCustomAction(button.dataset.customAction, cardDefinitionId)
+          );
+        }
+      }
+      applySearch();
+      refresh();
+    };
+    const showCustomCard = (cardDefinitionId: string, status: string): void => {
+      clearSearch();
+      renderCustomCards();
+      setText(find("[data-custom-status]"), status);
+      customRowOf(cardDefinitionId)?.row
+        .querySelector<HTMLElement>('[data-custom-action="EDIT"]')
+        ?.focus();
+    };
+    const editCustomCard = (
+      category: CustomCardCategory,
+      card: CustomCard | null
+    ): void => {
+      openCustomCardDialog(customDialog, {
+        isNew: card === null,
+        form: card === null
+          ? newCustomCardForm(
+              category,
+              createCustomCardId(
+                draft.customCards.map(({ cardDefinitionId }) => cardDefinitionId)
+              )
+            )
+          : customCardForm(card, draft.weights.get(card.cardDefinitionId) ?? 0),
+        otherCards: draft.customCards.filter((other) => other !== card),
+        onSubmit(edited, weight) {
+          draft = putCustomCard(draft, edited, weight);
+          showCustomCard(
+            edited.cardDefinitionId,
+            `「${edited.name}」を${card === null ? "追加" : "変更"}しました。`
+          );
+        }
+      });
+    };
+    const runCustomAction = (
+      action: string | undefined,
+      cardDefinitionId: string
+    ): void => {
+      const card = draft.customCards.find(
+        (candidate) => candidate.cardDefinitionId === cardDefinitionId
+      );
+      if (!card) return;
+      if (action === "EDIT") {
+        editCustomCard(card.category, card);
+      } else if (action === "DUPLICATE") {
+        const newId = createCustomCardId(
+          draft.customCards.map((other) => other.cardDefinitionId)
+        );
+        draft = duplicateCustomCard(draft, cardDefinitionId, newId);
+        showCustomCard(newId, `「${card.name}」を複製しました。`);
+      } else if (action === "DELETE") {
+        confirmAction(
+          `「${card.name}」をこのデッキから削除しますか？`,
+          "削除する",
+          () => {
+            draft = deleteCustomCard(draft, cardDefinitionId);
+            renderCustomCards();
+            setText(
+              find("[data-custom-status]"),
+              `「${card.name}」を削除しました。`
+            );
+            find("[data-custom-heading]").focus();
+          }
+        );
+      }
+    };
+    for (const button of customSection.querySelectorAll<HTMLButtonElement>(
+      "[data-custom-add]"
+    )) {
+      button.addEventListener("click", () =>
+        editCustomCard(button.dataset.customAdd as CustomCardCategory, null)
+      );
+    }
 
     nameInput.addEventListener("input", () => {
       draft = { ...draft, name: nameInput.value };
@@ -748,38 +1078,8 @@ export function mountDeckManager(
       draft = { ...draft, description: descriptionInput.value };
       refresh();
     });
-    searchInput.addEventListener("input", () => {
-      let matchCount = 0;
-      for (const { section, rows } of groups) {
-        let groupMatches = 0;
-        for (const { name, row } of rows) {
-          row.hidden = !matchesCardSearch(name, searchInput.value);
-          if (!row.hidden) groupMatches += 1;
-        }
-        section.hidden = groupMatches === 0;
-        matchCount += groupMatches;
-      }
-      setText(
-        find("[data-deck-search-empty]"),
-        matchCount === 0 ? "見つかりませんでした。" : ""
-      );
-    });
+    searchInput.addEventListener("input", applySearch);
     for (const { category, section, rows } of groups) {
-      for (const { cardDefinitionId, input } of rows) {
-        input.addEventListener("input", () => {
-          draft = setDraftWeight(
-            draft,
-            cardDefinitionId,
-            // A number input reports text it cannot parse as an empty value.
-            input.validity.badInput ? null : parseDeckWeight(input.value)
-          );
-          refresh();
-        });
-        input.addEventListener("change", () => {
-          const weight = draft.weights.get(cardDefinitionId);
-          if (weight !== null) input.value = String(weight ?? 0);
-        });
-      }
       for (const button of section.querySelectorAll<HTMLButtonElement>(
         "[data-deck-group-action]"
       )) {
@@ -789,7 +1089,9 @@ export function mountDeckManager(
             category,
             button.dataset.deckGroupAction as DeckCategoryAction
           );
-          for (const { cardDefinitionId, input } of rows) {
+          const changedIds = new Set(categoryCardIds(draft, category));
+          for (const { cardDefinitionId, input } of [...rows, ...customRows]) {
+            if (!changedIds.has(cardDefinitionId)) continue;
             input.value = String(draft.weights.get(cardDefinitionId) ?? 0);
           }
           refresh();
@@ -807,14 +1109,14 @@ export function mountDeckManager(
         if (problems.name !== null) nameInput.focus();
         else if (problems.description !== null) descriptionInput.focus();
         else {
-          const invalid = groups.flatMap(({ rows }) => rows).find(
+          const invalid = [
+            ...customRows,
+            ...groups.flatMap(({ rows }) => rows)
+          ].find(
             ({ cardDefinitionId }) =>
               problems.invalidCardIds.has(cardDefinitionId)
           );
-          if (invalid?.row.hidden || invalid?.row.closest("[hidden]")) {
-            searchInput.value = "";
-            searchInput.dispatchEvent(new Event("input"));
-          }
+          if (invalid?.row.closest("[hidden]")) clearSearch();
           invalid?.input.focus();
         }
         return;
@@ -838,7 +1140,7 @@ export function mountDeckManager(
       );
     };
     onClick("[data-deck-cancel]", () => back());
-    refresh();
+    renderCustomCards();
     find("[data-deck-heading]").focus({ preventScroll: true });
   };
 

@@ -1,11 +1,4 @@
-import {
-  CARD_DEFINITIONS_BY_ID,
-  JA_CARD_TEXT
-} from "../../shared/src/cards.ts";
-import type {
-  CardCategory,
-  CardTextCatalog
-} from "../../shared/src/card-types.ts";
+import type { CardCategory } from "../../shared/src/card-types.ts";
 import {
   MAX_CUSTOM_CARD_NAME_LENGTH,
   MAX_CUSTOM_CARD_POWER,
@@ -15,6 +8,7 @@ import {
   MAX_CUSTOM_RECOVERY,
   MIN_CUSTOM_RECOVERY
 } from "../../shared/src/custom-card.ts";
+import type { CustomCard } from "../../shared/src/custom-card.ts";
 import {
   MAX_DECK_CARD_WEIGHT,
   MAX_DECK_DESCRIPTION_LENGTH,
@@ -56,14 +50,24 @@ export const DECK_CATEGORIES: ReadonlyArray<{
   { category: "MIRACLE", label: "奇跡" }
 ];
 
-export function deckCardText(
-  cardDefinitionId: string
-): { name: string; effect: string } {
-  const texts: CardTextCatalog = JA_CARD_TEXT;
-  const key = CARD_DEFINITIONS_BY_ID.get(cardDefinitionId)
-    ?.nameTextKey.replace(/\.name$/u, "");
-  return (key === undefined ? undefined : texts[key]) ??
-    { name: cardDefinitionId, effect: "" };
+/** The visible mark of a custom card wherever its name is listed. */
+export const CUSTOM_CARD_MARK = '<span class="gf-custom-mark">自作</span>';
+
+/** Whether both lists define the same cards, in any order. */
+export function sameCustomCards(
+  left: readonly CustomCard[],
+  right: readonly CustomCard[]
+): boolean {
+  const others = new Map(
+    right.map((card) => [card.cardDefinitionId, new Map(Object.entries(card))])
+  );
+  return left.length === right.length &&
+    left.every((card) => {
+      const other = others.get(card.cardDefinitionId);
+      const fields = Object.entries(card);
+      return other?.size === fields.length &&
+        fields.every(([key, value]) => other.get(key) === value);
+    });
 }
 
 /** How often a weight is drawn out of the total weight of the deck. */

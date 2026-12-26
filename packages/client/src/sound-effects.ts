@@ -1,4 +1,5 @@
-import { CARD_DEFINITIONS_BY_ID } from "../../shared/src/cards.ts";
+import { findCardDefinition } from "../../shared/src/custom-card.ts";
+import type { CustomCard } from "../../shared/src/custom-card.ts";
 import type { DomainEvent } from "../../shared/src/model.ts";
 import type { PresentationStep } from "./presentation-queue.ts";
 import { soundVolume } from "./sound-control.ts";
@@ -126,9 +127,12 @@ export function isDarkDamage(
   );
 }
 
-function selfCalamitiesOf(cardDefinitionId: string): string[] {
+function selfCalamitiesOf(
+  cardDefinitionId: string,
+  customCards: readonly CustomCard[] | undefined
+): string[] {
   return (
-    CARD_DEFINITIONS_BY_ID.get(cardDefinitionId)?.instructions.flatMap(
+    findCardDefinition(cardDefinitionId, customCards)?.instructions.flatMap(
       (instruction) =>
         instruction.kind === "ADD_CALAMITY" && instruction.timing === "SELF"
           ? [instruction.calamity]
@@ -143,7 +147,8 @@ function selfCalamitiesOf(cardDefinitionId: string): string[] {
  */
 export function isDefensePenalty(
   event: DomainEvent,
-  priorEvents: readonly DomainEvent[]
+  priorEvents: readonly DomainEvent[],
+  customCards?: readonly CustomCard[]
 ): boolean {
   // 神器一新 only ever comes from the defender's own card.
   if (event.type === "HAND_REDRAWN") return true;
@@ -157,7 +162,7 @@ export function isDefensePenalty(
       prior.playerId === event.playerId
     ) {
       return (prior.defenseCardDefinitionIds ?? []).some((id) =>
-        selfCalamitiesOf(id).includes(event.calamity)
+        selfCalamitiesOf(id, customCards).includes(event.calamity)
       );
     }
   }
@@ -189,7 +194,8 @@ function isCastOfDeclaredAction(
 export function soundEffectForEvent(
   event: DomainEvent,
   selfPlayerId: string | null,
-  priorEvents: readonly DomainEvent[] = []
+  priorEvents: readonly DomainEvent[] = [],
+  customCards?: readonly CustomCard[]
 ): SoundEffect | null {
   switch (event.type) {
     case "MATCH_STARTED":
@@ -224,7 +230,9 @@ export function soundEffectForEvent(
     case "TRADE_PAYMENT_COLLECTED":
       return "yenAbsorb";
     case "CALAMITY_APPLIED":
-      return isDefensePenalty(event, priorEvents) ? "defenseHarm" : "harmAdd";
+      return isDefensePenalty(event, priorEvents, customCards)
+        ? "defenseHarm"
+        : "harmAdd";
     case "HAND_REDRAWN":
       return "defenseHarm";
     case "CALAMITIES_REMOVED":
@@ -286,14 +294,15 @@ export function soundEffectForEvent(
 export function soundEffectForPresentationStep(
   step: Pick<PresentationStep, "event" | "stageIndex">,
   selfPlayerId: string | null,
-  priorEvents: readonly DomainEvent[] = []
+  priorEvents: readonly DomainEvent[] = [],
+  customCards?: readonly CustomCard[]
 ): SoundEffect | null {
   const { event, stageIndex } = step;
   if (event.type === "ASCENSION_BOW_TRIGGERED" && stageIndex > 0) {
     return event.hit ? "hit" : "miss";
   }
   if (event.type === "HAND_REDRAWN" && stageIndex > 0) return null;
-  return soundEffectForEvent(event, selfPlayerId, priorEvents);
+  return soundEffectForEvent(event, selfPlayerId, priorEvents, customCards);
 }
 
 type PlayableAudio = {
@@ -347,10 +356,16 @@ export class SoundEffectPlayer {
   playEvents(
     events: readonly DomainEvent[],
     selfPlayerId: string | null,
-    priorEvents: readonly DomainEvent[] = []
+    priorEvents: readonly DomainEvent[] = [],
+    customCards?: readonly CustomCard[]
   ): void {
     for (const event of events) {
-      const effect = soundEffectForEvent(event, selfPlayerId, priorEvents);
+      const effect = soundEffectForEvent(
+        event,
+        selfPlayerId,
+        priorEvents,
+        customCards
+      );
       if (effect) this.play(effect);
     }
   }

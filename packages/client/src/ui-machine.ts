@@ -1,5 +1,5 @@
 import type { Element } from "../../shared/src/card-types.ts";
-import { CARD_DEFINITIONS_BY_ID } from "../../shared/src/cards.ts";
+import { findCardDefinition } from "../../shared/src/custom-card.ts";
 import type { GameCommand } from "../../shared/src/model.ts";
 import type {
   CardInstanceView,
@@ -268,7 +268,7 @@ function isSupportiveAction(
         ({ learnedMiracleId }) => learnedMiracleId === miracleId
       );
   const definition = source
-    ? CARD_DEFINITIONS_BY_ID.get(source.cardDefinitionId)
+    ? findCardDefinition(source.cardDefinitionId, view.customCards)
     : undefined;
   return (
     definition !== undefined &&
@@ -900,9 +900,10 @@ export function selectLearnedMiracle(
 }
 
 function visibleDefinition(
-  source: CardInstanceView | LearnedMiracleView
+  { cardDefinitionId }: CardInstanceView | LearnedMiracleView,
+  view: GameViewState
 ) {
-  return CARD_DEFINITIONS_BY_ID.get(source.cardDefinitionId);
+  return findCardDefinition(cardDefinitionId, view.customCards);
 }
 
 function selectedDefinitions(
@@ -918,7 +919,7 @@ function selectedDefinitions(
       current.selectedLearnedMiracleIds.includes(learnedMiracleId)
     ) ?? [];
   return [...cards, ...miracles]
-    .map(visibleDefinition)
+    .map((source) => visibleDefinition(source, view))
     .filter((definition) => definition !== undefined);
 }
 
@@ -1095,9 +1096,12 @@ function selectedReactionSources(
   return [...cards, ...miracles];
 }
 
-function isElementFilter(cardDefinitionId: string): boolean {
+function isElementFilter(
+  cardDefinitionId: string,
+  customCards: GameViewState["customCards"]
+): boolean {
   return (
-    CARD_DEFINITIONS_BY_ID.get(cardDefinitionId)?.instructions.some(
+    findCardDefinition(cardDefinitionId, customCards)?.instructions.some(
       (instruction) =>
         instruction.kind === "SPECIAL" &&
         instruction.operation === "FILTER_ATTACK_ELEMENT"
@@ -1110,7 +1114,7 @@ function hasSelectedElementFilter(
   view: GameViewState
 ): boolean {
   return selectedReactionSources(current, view).some(({ cardDefinitionId }) =>
-    isElementFilter(cardDefinitionId)
+    isElementFilter(cardDefinitionId, view.customCards)
   );
 }
 
@@ -1319,7 +1323,7 @@ export function reactionPreview(
   const reaction = declareReaction(view);
   const sources = selectedReactionSources(current, view);
   const definitions = sources
-    .map(visibleDefinition)
+    .map((source) => visibleDefinition(source, view))
     .filter((definition) => definition !== undefined);
   const totalDefense = current.selectedDefenseCardIds.reduce(
     (total, instanceId) =>

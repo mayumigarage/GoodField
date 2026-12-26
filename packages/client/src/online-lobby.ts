@@ -1,6 +1,8 @@
-import { CARD_DEFINITIONS_BY_ID } from "../../shared/src/cards.ts";
+import { findCardDefinition } from "../../shared/src/custom-card.ts";
+import type { CustomCard } from "../../shared/src/custom-card.ts";
 import {
   deckSelectionFor,
+  grantableCustomCards,
   officialDeckPreset
 } from "../../shared/src/deck-preset.ts";
 import type {
@@ -16,11 +18,17 @@ import type {
   OnlineRoomDeckSummary
 } from "../../shared/src/protocol.ts";
 import {
+  cardText,
+  customCardSummary,
+  findCustomCard
+} from "./card-view.ts";
+import {
+  CUSTOM_CARD_MARK,
   DECK_CATEGORIES,
-  deckCardText,
   deckShareText,
   escapeHtml,
-  renderDeckOptions
+  renderDeckOptions,
+  sameCustomCards
 } from "./deck-view.ts";
 import { renderSoundControl } from "./sound-control.ts";
 
@@ -440,7 +448,22 @@ export function createOnlineRoomTransport(
   };
 }
 
-export function renderDeckContents(cards: readonly DeckCardEntry[]): string {
+export function renderDeckContents(
+  cards: readonly DeckCardEntry[],
+  customCards: readonly CustomCard[] = []
+): string {
+  const renderEntry = ({ cardDefinitionId, weight }: DeckCardEntry): string => {
+    const custom = findCustomCard(cardDefinitionId, customCards);
+    const name = escapeHtml(cardText(cardDefinitionId, customCards).name);
+    const share = deckShareText(weight, totalWeight);
+    // Nobody but its author can know a custom card, so its effect is listed.
+    return custom
+      ? `<li class="lobby-deck__custom"><span>${name}${CUSTOM_CARD_MARK}
+          <small>${escapeHtml(customCardSummary(custom))}</small></span>
+          <span>${share}</span></li>`
+      : `<li><span>${name}</span>
+          <span>${share}</span></li>`;
+  };
   const weightOf = (entries: readonly DeckCardEntry[]): number =>
     entries.reduce((sum, { weight }) => sum + weight, 0);
   const totalWeight = weightOf(cards);
@@ -448,7 +471,8 @@ export function renderDeckContents(cards: readonly DeckCardEntry[]): string {
     const entries = cards
       .filter(
         ({ cardDefinitionId }) =>
-          CARD_DEFINITIONS_BY_ID.get(cardDefinitionId)?.category === category
+          findCardDefinition(cardDefinitionId, customCards)?.category ===
+            category
       )
       .sort((left, right) => right.weight - left.weight);
     if (entries.length === 0) return "";
@@ -458,10 +482,7 @@ export function renderDeckContents(cards: readonly DeckCardEntry[]): string {
           deckShareText(weightOf(entries), totalWeight)
         }</small>
       </h3>
-      <ul>${entries.map(({ cardDefinitionId, weight }) =>
-        `<li><span>${escapeHtml(deckCardText(cardDefinitionId).name)}</span>
-          <span>${deckShareText(weight, totalWeight)}</span></li>`
-      ).join("")}</ul>
+      <ul>${entries.map(renderEntry).join("")}</ul>
     `;
   }).join("");
 }
@@ -488,15 +509,19 @@ function savedDeckLike(
   );
 }
 
-/** Whether both card lists, each sorted by ID, are the same. */
-function sameCards(
-  left: readonly DeckCardEntry[],
-  right: readonly DeckCardEntry[]
-): boolean {
-  return left.length === right.length &&
-    left.every(({ cardDefinitionId, weight }, index) =>
-      cardDefinitionId === right[index]?.cardDefinitionId &&
-      weight === right[index]?.weight
+/**
+ * Whether the room still has the cards of the saved deck, both sorted by ID.
+ * Rooms do not show custom cards that are never granted, so those are ignored.
+ */
+function sameCards(saved: DeckPreset, room: OnlineRoomDeckDetails): boolean {
+  return saved.cards.length === room.cards.length &&
+    saved.cards.every(({ cardDefinitionId, weight }, index) =>
+      cardDefinitionId === room.cards[index]?.cardDefinitionId &&
+      weight === room.cards[index]?.weight
+    ) &&
+    sameCustomCards(
+      grantableCustomCards(saved).customCards ?? [],
+      room.customCards ?? []
     );
 }
 
@@ -512,7 +537,7 @@ export function renderLobbyDeck(
     (
       saved !== undefined &&
       state.contents !== null &&
-      sameCards(saved.cards, state.contents.cards)
+      sameCards(saved, state.contents)
     );
   return `
     <section class="lobby-deck" aria-label="デッキ">
@@ -546,7 +571,10 @@ export function renderLobbyDeck(
           tabindex="0" role="region" aria-label="カードの内訳">${
             state.contents === null
               ? "<p>読み込んでいます…</p>"
-              : renderDeckContents(state.contents.cards)
+              : renderDeckContents(
+                  state.contents.cards,
+                  state.contents.customCards
+                )
           }</div>
       </details>
     </section>

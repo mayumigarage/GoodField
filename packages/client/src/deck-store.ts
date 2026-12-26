@@ -149,13 +149,33 @@ export function deleteUserDeck(
   );
 }
 
-export function createUserDeckId(
-  randomBytes: (size: number) => Uint8Array = (size) =>
-    globalThis.crypto.getRandomValues(new Uint8Array(size))
-): string {
-  return `user-${[...randomBytes(8)].map(
+type RandomBytes = (size: number) => Uint8Array;
+
+function cryptoBytes(size: number): Uint8Array {
+  return globalThis.crypto.getRandomValues(new Uint8Array(size));
+}
+
+function randomHex(randomBytes: RandomBytes): string {
+  return [...randomBytes(8)].map(
     (byte) => byte.toString(16).padStart(2, "0")
-  ).join("")}`;
+  ).join("");
+}
+
+export function createUserDeckId(
+  randomBytes: RandomBytes = cryptoBytes
+): string {
+  return `user-${randomHex(randomBytes)}`;
+}
+
+/** An ID that no other custom card of the deck has. */
+export function createCustomCardId(
+  takenIds: readonly string[],
+  randomBytes: RandomBytes = cryptoBytes
+): string {
+  for (;;) {
+    const id = `custom-${randomHex(randomBytes)}`;
+    if (!takenIds.includes(id)) return id;
+  }
 }
 
 export function exportDeckText(deck: DeckPreset): string {

@@ -1,12 +1,9 @@
 import type {
   Calamity,
-  CardCategory,
-  CardTextCatalog
+  CardCategory
 } from "../../shared/src/card-types.ts";
-import {
-  CARD_DEFINITIONS_BY_ID,
-  JA_CARD_TEXT
-} from "../../shared/src/cards.ts";
+import { findCardDefinition } from "../../shared/src/custom-card.ts";
+import type { CustomCard } from "../../shared/src/custom-card.ts";
 import type {
   CardInstanceView,
   GameViewState,
@@ -84,6 +81,12 @@ import type {
   UiMode
 } from "./ui-machine.ts";
 import { CARD_IMAGE_IDS } from "./card-images.generated.ts";
+import {
+  CALAMITY_LABELS,
+  cardText,
+  findCustomCard,
+  renderCustomCardArt
+} from "./card-view.ts";
 
 export type BattleScreenLinks = {
   backHref?: string;
@@ -91,17 +94,6 @@ export type BattleScreenLinks = {
   exitHref?: string;
   modeLabel?: string;
   exitAction?: boolean;
-};
-
-const CALAMITY_LABELS: Readonly<Record<Calamity, string>> = {
-  COLD: "風邪",
-  FEVER: "熱病",
-  HELL_SICKNESS: "地獄病",
-  HEAVEN_SICKNESS: "天国病",
-  FOG: "霧",
-  FLASH: "閃光",
-  DREAM: "夢",
-  DARK_CLOUD: "暗雲"
 };
 
 const CALAMITY_SLOTS: readonly (readonly Calamity[])[] = [
@@ -146,7 +138,8 @@ const CARD_CATEGORY_MARKS: Readonly<Record<CardCategory, string>> = {
   PHENOMENON: "◎"
 };
 
-const cardTexts: CardTextCatalog = JA_CARD_TEXT;
+/** The custom cards of the match on screen, taken from its view. */
+type MatchCustomCards = readonly CustomCard[] | undefined;
 
 function escapeHtml(value: string): string {
   return value
@@ -182,33 +175,30 @@ function playerById(
   );
 }
 
-function cardText(cardDefinitionId: string): {
-  name: string;
-  effect: string;
-} {
-  const definition = CARD_DEFINITIONS_BY_ID.get(cardDefinitionId);
-  const textKey =
-    definition?.nameTextKey.replace(/\.name$/u, "") ??
-    `card.${cardDefinitionId}`;
-  return (
-    cardTexts[textKey] ?? {
-      name: cardDefinitionId,
-      effect: ""
-    }
-  );
-}
-
 function renderCardArt(
   cardDefinitionId: string,
   fallback: string,
-  imageClass: string
+  imageClass: string,
+  customCards?: MatchCustomCards
 ): string {
+  const custom = findCustomCard(cardDefinitionId, customCards);
+  if (custom) return renderCustomCardArt(custom, imageClass);
   if (!CARD_IMAGE_IDS.has(cardDefinitionId)) return escapeHtml(fallback);
   return `<img
     class="${imageClass}"
     src="/images/cards/${encodeURIComponent(cardDefinitionId)}.png"
     alt=""
   >`;
+}
+
+/** Says in words what the picture of a custom card shows. */
+function renderCustomNote(
+  cardDefinitionId: string,
+  customCards: MatchCustomCards
+): string {
+  return findCustomCard(cardDefinitionId, customCards)
+    ? '<span class="sr-only">自作カード</span>'
+    : "";
 }
 
 // No dedicated guardian portraits ship yet, so each guardian is shown with the
@@ -312,17 +302,21 @@ function renderPlayerMarkers(
     : "";
 }
 
-function renderCastMiracle(player: PlayerPublicView): string {
+function renderCastMiracle(
+  player: PlayerPublicView,
+  customCards: MatchCustomCards
+): string {
   const definitionId = player.lastMiracleCardDefinitionId ?? null;
   if (definitionId === null) {
     return '<div class="gf-cast-miracle" data-empty="true" aria-label="起こした奇跡なし"></div>';
   }
-  const text = cardText(definitionId);
-  const definition = CARD_DEFINITIONS_BY_ID.get(definitionId);
+  const text = cardText(definitionId, customCards);
+  const definition = findCardDefinition(definitionId, customCards);
   return `<div class="gf-cast-miracle" title="${escapeHtml(text.name)}" aria-label="${escapeHtml(`起こした奇跡: ${text.name}`)}">${renderCardArt(
     definitionId,
     CARD_CATEGORY_MARKS[definition?.category ?? "MIRACLE"],
-    "gf-cast-miracle__image"
+    "gf-cast-miracle__image",
+    customCards
   )}</div>`;
 }
 
@@ -375,7 +369,7 @@ function renderPlayer(
         ${renderPlayerMarkers(active, acting, targeted, player.alive)}
         ${
           showCastMiracles
-            ? renderCastMiracle(player)
+            ? renderCastMiracle(player, view.customCards)
             : ""
         }
         <dl class="gf-resources" aria-label="公開リソース">
@@ -438,8 +432,11 @@ function renderCard(
   ui: UiInteractionState,
   view: GameViewState
 ): string {
-  const text = cardText(card.cardDefinitionId);
-  const definition = CARD_DEFINITIONS_BY_ID.get(card.cardDefinitionId);
+  const text = cardText(card.cardDefinitionId, view.customCards);
+  const definition = findCardDefinition(
+    card.cardDefinitionId,
+    view.customCards
+  );
   const composingReaction = ui.mode === "COMPOSING_REACTION";
   const status = composingReaction
     ? defenseCardStatus(ui, view, card.instanceId)
@@ -539,9 +536,12 @@ function renderCard(
         <span class="gf-card__mark" aria-hidden="true">${renderCardArt(
           card.cardDefinitionId,
           CARD_CATEGORY_MARKS[definition?.category ?? "GOODS"],
-          "gf-card__image"
+          "gf-card__image",
+          view.customCards
         )}</span>
-        <span class="gf-card__name">${escapeHtml(text.name)}</span>
+        <span class="gf-card__name">${escapeHtml(text.name)}</span>${
+          renderCustomNote(card.cardDefinitionId, view.customCards)
+        }
         ${
           tradeDraft
             ? `<span class="gf-card__effect" data-trade-price>${
@@ -577,8 +577,11 @@ function renderMiracle(
   view: GameViewState,
   index: number
 ): string {
-  const text = cardText(miracle.cardDefinitionId);
-  const definition = CARD_DEFINITIONS_BY_ID.get(miracle.cardDefinitionId);
+  const text = cardText(miracle.cardDefinitionId, view.customCards);
+  const definition = findCardDefinition(
+    miracle.cardDefinitionId,
+    view.customCards
+  );
   const composingReaction = ui.mode === "COMPOSING_REACTION";
   const status = composingReaction
     ? defenseMiracleStatus(ui, view, miracle.learnedMiracleId)
@@ -609,9 +612,12 @@ function renderMiracle(
         <span class="gf-card__mark" aria-hidden="true">${renderCardArt(
           miracle.cardDefinitionId,
           CARD_CATEGORY_MARKS[definition?.category ?? "MIRACLE"],
-          "gf-card__image"
+          "gf-card__image",
+          view.customCards
         )}</span>
-        <span class="gf-card__name">${escapeHtml(text.name)}</span>
+        <span class="gf-card__name">${escapeHtml(text.name)}</span>${
+          renderCustomNote(miracle.cardDefinitionId, view.customCards)
+        }
         <span class="gf-card__effect">${escapeHtml(text.effect)}</span>
         ${reason}
       </button>
@@ -641,9 +647,12 @@ function selectedActionDefinitionIds(
   return selectedIds.length > 0 ? selectedIds : [...pendingAttackIds];
 }
 
-function redrawsHand(cardDefinitionId: string): boolean {
+function redrawsHand(
+  cardDefinitionId: string,
+  customCards: MatchCustomCards
+): boolean {
   return (
-    CARD_DEFINITIONS_BY_ID.get(cardDefinitionId)?.instructions.some(
+    findCardDefinition(cardDefinitionId, customCards)?.instructions.some(
       (instruction) =>
         instruction.kind === "SPECIAL" &&
         instruction.operation === "REDRAW_HAND"
@@ -656,10 +665,11 @@ const ASCENSION_BOW_POWER = 30;
 
 function inflictsOwnCalamity(
   cardDefinitionId: string,
-  calamity: Calamity
+  calamity: Calamity,
+  customCards: MatchCustomCards
 ): boolean {
   return (
-    CARD_DEFINITIONS_BY_ID.get(cardDefinitionId)?.instructions.some(
+    findCardDefinition(cardDefinitionId, customCards)?.instructions.some(
       (instruction) =>
         instruction.kind === "ADD_CALAMITY" &&
         instruction.timing === "SELF" &&
@@ -670,10 +680,11 @@ function inflictsOwnCalamity(
 
 function renderFieldCard(
   cardDefinitionId: string,
+  customCards: MatchCustomCards,
   modifier = ""
 ): string {
-  const definition = CARD_DEFINITIONS_BY_ID.get(cardDefinitionId);
-  const text = cardText(cardDefinitionId);
+  const definition = findCardDefinition(cardDefinitionId, customCards);
+  const text = cardText(cardDefinitionId, customCards);
   const category = definition?.category ?? "GOODS";
   const price = definition?.price;
   const mpCost = definition?.mpCost;
@@ -687,9 +698,12 @@ function renderFieldCard(
       <span class="gf-field-card__art" aria-hidden="true">${renderCardArt(
         cardDefinitionId,
         CARD_CATEGORY_MARKS[category],
-        "gf-field-card__image"
+        "gf-field-card__image",
+        customCards
       )}</span>
-      <strong class="gf-field-card__name">${escapeHtml(text.name)}</strong>
+      <strong class="gf-field-card__name">${escapeHtml(text.name)}</strong>${
+        renderCustomNote(cardDefinitionId, customCards)
+      }
       <span class="gf-field-card__effect">${escapeHtml(text.effect)}</span>
       ${
         price === undefined
@@ -1147,7 +1161,11 @@ function presentationAttackScene(
     defensePenalty:
       (activeEvent.type === "CALAMITY_APPLIED" ||
         activeEvent.type === "HAND_REDRAWN") &&
-      isDefensePenalty(activeEvent, events)
+      isDefensePenalty(
+        activeEvent,
+        events,
+        presentation.latestSnapshot?.customCards
+      )
   };
 }
 
@@ -1541,7 +1559,10 @@ function presentationTradeFinished(
   return latest?.type === "TRADE_RESOLVED";
 }
 
-function renderTradeSwap(scene: TradePresentationScene): string {
+function renderTradeSwap(
+  scene: TradePresentationScene,
+  customCards: MatchCustomCards
+): string {
   const { kind, stage } = scene;
   const showsCoin =
     stage === "PRICE" || stage === "SWAP" || stage === "SETTLE";
@@ -1555,7 +1576,11 @@ function renderTradeSwap(scene: TradePresentationScene): string {
       ${
         scene.cardDefinitionId === null
           ? ""
-          : renderFieldCard(scene.cardDefinitionId, "gf-trade-swap__product")
+          : renderFieldCard(
+              scene.cardDefinitionId,
+              customCards,
+              "gf-trade-swap__product"
+            )
       }
       ${
         kind === "GUARDIAN"
@@ -1575,10 +1600,18 @@ const TRADE_OFFER_NOTICES = {
   INSUFFICIENT_RESOURCES: "貧乏"
 } as const;
 
-function renderTradeOffer(offer: TradeOfferScene, effectDelayStyle: string): string {
+function renderTradeOffer(
+  offer: TradeOfferScene,
+  effectDelayStyle: string,
+  customCards: MatchCustomCards
+): string {
   return `
     <div class="gf-trade-swap" data-trade-kind="BUY" data-trade-stage="OFFER">
-      ${renderFieldCard(offer.cardDefinitionId, "gf-trade-swap__product")}
+      ${renderFieldCard(
+        offer.cardDefinitionId,
+        customCards,
+        "gf-trade-swap__product"
+      )}
       ${
         offer.dreamRevealed
           ? `<div
@@ -1951,7 +1984,9 @@ function renderActionRegion(
           ${
             actionCardDefinitionIds.length > 0
               ? actionCardDefinitionIds
-                  .map((cardDefinitionId) => renderFieldCard(cardDefinitionId))
+                  .map((cardDefinitionId) =>
+                    renderFieldCard(cardDefinitionId, view.customCards)
+                  )
                   .join("")
               : '<span class="gf-empty-inline">使用する神器・奇跡はまだありません</span>'
           }
@@ -1998,13 +2033,15 @@ function renderActionRegion(
             .map((cardDefinitionId) =>
               renderFieldCard(
                 cardDefinitionId,
+                view.customCards,
                 (presentedAttack?.handRedrawLead &&
-                  redrawsHand(cardDefinitionId)) ||
+                  redrawsHand(cardDefinitionId, view.customCards)) ||
                   (presentedAttack?.defensePenalty &&
                     presentedAttack.calamity?.type === "CALAMITY_APPLIED" &&
                     inflictsOwnCalamity(
                       cardDefinitionId,
-                      presentedAttack.calamity.calamity
+                      presentedAttack.calamity.calamity,
+                      view.customCards
                     ))
                   ? "gf-field-card--defense gf-field-card--effect-source"
                   : "gf-field-card--defense"
@@ -2015,6 +2052,7 @@ function renderActionRegion(
             showsDangerousMortar
               ? renderFieldCard(
                   "dangerous-mortar",
+                  view.customCards,
                   "gf-field-card--defense gf-field-card--mortar"
                 )
               : ""
@@ -2035,9 +2073,9 @@ function renderActionRegion(
         ${exchangeScene ? renderExchangeResult(exchangeScene) : ""}
         ${
           tradeScene
-            ? renderTradeSwap(tradeScene)
+            ? renderTradeSwap(tradeScene, view.customCards)
             : offeredTrade
-              ? renderTradeOffer(offeredTrade, effectDelayStyle)
+              ? renderTradeOffer(offeredTrade, effectDelayStyle, view.customCards)
               : ""
         }
         ${
@@ -2235,7 +2273,11 @@ function renderResponseRegion(
           selectedDefinitionIds.length > 0
             ? selectedDefinitionIds
                 .map((cardDefinitionId) =>
-                  renderFieldCard(cardDefinitionId, "gf-field-card--defense")
+                  renderFieldCard(
+                    cardDefinitionId,
+                    view.customCards,
+                    "gf-field-card--defense"
+                  )
                 )
                 .join("")
             : '<span class="gf-response__forgive">防具を使わず「許す」こともできます</span>'
@@ -2263,7 +2305,10 @@ function renderResponseRegion(
           : ""
       }`;
   } else if (ui.mode === "CONFIRMING_TRADE" && trade && payment) {
-    const offeredText = cardText(trade.offeredCard.cardDefinitionId);
+    const offeredText = cardText(
+      trade.offeredCard.cardDefinitionId,
+      view.customCards
+    );
     const seller = playerById(view, trade.targetPlayerId);
     // The offered card itself is shown on the field, so only the buttons are
     // visible here; the subject and payment stay for screen readers.
@@ -2746,7 +2791,7 @@ function presentationCopy(
         detail: "昇天したため残りの授与はありません"
       };
     case "DEMON_APPEARED": {
-      const text = cardText(event.demonCardDefinitionId);
+      const text = cardText(event.demonCardDefinitionId, view.customCards);
       return {
         eyebrow: "Demon",
         title: `${eventPlayerName(view, event.playerId)}に悪魔が出現`,
@@ -2754,7 +2799,7 @@ function presentationCopy(
       };
     }
     case "DEMON_OBJECT_REMOVED": {
-      const text = cardText(event.cardDefinitionId);
+      const text = cardText(event.cardDefinitionId, view.customCards);
       return {
         eyebrow: "Demon effect",
         title: `${eventPlayerName(view, event.playerId)}から破棄`,
@@ -2819,7 +2864,7 @@ function presentationCopy(
       };
     }
     case "GUARDIAN_ACTION_SELECTED": {
-      const text = cardText(event.actionCardDefinitionId);
+      const text = cardText(event.actionCardDefinitionId, view.customCards);
       const target = event.targetPlayerId
         ? ` → ${eventPlayerName(view, event.targetPlayerId)}`
         : "";
@@ -2862,7 +2907,7 @@ function presentationCopy(
           .join("、")
       };
     case "PHENOMENON_SELECTED": {
-      const text = cardText(event.phenomenonCardDefinitionId);
+      const text = cardText(event.phenomenonCardDefinitionId, view.customCards);
       return {
         eyebrow: "Phenomenon",
         title: "超常現象",
@@ -2873,7 +2918,7 @@ function presentationCopy(
       const action =
         event.sourceCardDefinitionId === null
           ? event.actionType
-          : cardText(event.sourceCardDefinitionId).name;
+          : cardText(event.sourceCardDefinitionId, view.customCards).name;
       return {
         eyebrow: `Automatic action ${event.round}/3`,
         title: eventPlayerName(view, event.playerId),
@@ -3200,8 +3245,8 @@ export function renderBattleScreen(
     </div>
     ${
       hoveredCardDefinitionId !== null &&
-      CARD_DEFINITIONS_BY_ID.has(hoveredCardDefinitionId)
-        ? `<div class="gf-card-detail" data-card-detail aria-live="polite">${renderFieldCard(hoveredCardDefinitionId)}</div>`
+      findCardDefinition(hoveredCardDefinitionId, view.customCards)
+        ? `<div class="gf-card-detail" data-card-detail aria-live="polite">${renderFieldCard(hoveredCardDefinitionId, view.customCards)}</div>`
         : ""
     }
   </section>
@@ -3679,7 +3724,8 @@ export function mountBattleScreen(
     effect: SoundEffect | null = soundEffectForEvent(
       event,
       currentView.self?.playerId ?? null,
-      presentation.recentEvents
+      presentation.recentEvents,
+      currentView.customCards
     )
   ): void => {
     if (
@@ -3710,7 +3756,8 @@ export function mountBattleScreen(
       const effect = soundEffectForEvent(
         event,
         currentView.self?.playerId ?? null,
-        presentation.recentEvents
+        presentation.recentEvents,
+        currentView.customCards
       );
       playEventSound(
         event,
@@ -3744,7 +3791,8 @@ export function mountBattleScreen(
       soundEffectForPresentationStep(
         step,
         currentView.self?.playerId ?? null,
-        presentation.recentEvents
+        presentation.recentEvents,
+        currentView.customCards
       )
     );
   };
