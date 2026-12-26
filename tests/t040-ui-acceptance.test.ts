@@ -485,15 +485,15 @@ test("T-040 renders 2, 4, and 9 players across the declared responsive breakpoin
       playerCount
     );
   }
-  assert.match(BATTLE_SCREEN_STYLES, /@media \(max-width: 64rem\)/u);
-  assert.match(BATTLE_SCREEN_STYLES, /@media \(max-width: 44rem\)/u);
+  assert.match(BATTLE_SCREEN_STYLES, /@media \(max-width: 1079px\)/u);
+  assert.match(BATTLE_SCREEN_STYLES, /@media \(orientation: portrait\) and \(max-width: 700px\)/u);
   assert.match(
     BATTLE_SCREEN_STYLES,
-    /@media \(max-width: 44rem\)[\s\S]*?grid-template-columns: minmax\(0, 1fr\)/u
+    /@media \(orientation: portrait\) and \(max-width: 700px\)[\s\S]*?grid-template-columns: minmax\(0, 1fr\)/u
   );
   assert.match(
     BATTLE_SCREEN_STYLES,
-    /@media \(max-width: 44rem\)[\s\S]*?overflow-x: auto/u
+    /@media \(orientation: portrait\) and \(max-width: 700px\)[\s\S]*?\.gf-hand \.gf-card-list \{[^}]*grid-template-columns: repeat\(5, minmax\(0, 1fr\)\)/u
   );
   assert.match(
     BATTLE_SCREEN_STYLES,
@@ -501,7 +501,7 @@ test("T-040 renders 2, 4, and 9 players across the declared responsive breakpoin
   );
   assert.match(
     BATTLE_SCREEN_STYLES,
-    /\.gf-action__stack\s*\{[\s\S]*?grid-auto-flow: row;[\s\S]*?grid-auto-rows: 90px;[\s\S]*?gap: 10px;/u
+    /\.gf-action__stack\s*\{[\s\S]*?grid-auto-flow: row;[\s\S]*?grid-auto-rows: calc\(90 \* var\(--gf-px\)\);[\s\S]*?gap: calc\(10 \* var\(--gf-px\)\);/u
   );
 });
 

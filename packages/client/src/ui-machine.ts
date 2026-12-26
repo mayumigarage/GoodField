@@ -54,6 +54,8 @@ export type UiInteractionState = {
   inputDeadlineExpired: boolean;
   /** Time added to the deadline while presentation animations were playing. */
   inputDeadlineShiftMs?: number;
+  /** How far this device's clock is ahead of the server's. */
+  clockOffsetMs?: number;
   interactionLocked: boolean;
   selectionInvalidReason: string | null;
   revision: number;
@@ -444,7 +446,43 @@ export function effectiveInputDeadlineMs(
   if (current.inputDeadlineAt === null) return null;
   const deadlineMs = Date.parse(current.inputDeadlineAt);
   if (!Number.isFinite(deadlineMs)) return null;
-  return deadlineMs + (current.inputDeadlineShiftMs ?? 0);
+  return deadlineMs +
+    (current.inputDeadlineShiftMs ?? 0) +
+    (current.clockOffsetMs ?? 0);
+}
+
+/** Network delay makes smaller differences meaningless. */
+const MIN_CLOCK_CORRECTION_MS = 1_000;
+
+/**
+ * Deadlines are server times. A device whose clock runs ahead would otherwise
+ * see every deadline as passed and lock its buttons at once.
+ */
+export function correctClock(
+  current: UiInteractionState,
+  serverTime: string | undefined,
+  nowMs: number,
+  view: GameViewState
+): UiInteractionState {
+  const offset = nowMs - Date.parse(serverTime ?? "");
+  if (
+    !Number.isFinite(offset) ||
+    Math.abs(offset - (current.clockOffsetMs ?? 0)) < MIN_CLOCK_CORRECTION_MS
+  ) {
+    return current;
+  }
+  const corrected = { ...current, clockOffsetMs: offset };
+  if (
+    !current.inputDeadlineExpired ||
+    inputDeadlineRemainingSeconds(corrected, nowMs) === 0
+  ) {
+    return corrected;
+  }
+  // The deadline only seemed to have passed.
+  return synchronizeUiState(
+    { ...corrected, inputDeadlineExpired: false, interactionLocked: false },
+    view
+  );
 }
 
 /** Pause the countdown while animations play, bounded by the server grace. */

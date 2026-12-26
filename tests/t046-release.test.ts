@@ -70,8 +70,8 @@ test("T-046 renders browser-neutral desktop and mobile smoke fixtures", () => {
       playerCount
     );
   }
-  assert.match(BATTLE_SCREEN_STYLES, /@media \(max-width: 64rem\)/u);
-  assert.match(BATTLE_SCREEN_STYLES, /@media \(max-width: 44rem\)/u);
+  assert.match(BATTLE_SCREEN_STYLES, /@media \(max-width: 1079px\)/u);
+  assert.match(BATTLE_SCREEN_STYLES, /@media \(orientation: portrait\) and \(max-width: 700px\)/u);
   assert.match(BATTLE_SCREEN_STYLES, /overflow-x: auto/u);
   assert.doesNotMatch(BATTLE_SCREEN_STYLES, /-webkit-|@supports not/u);
 });

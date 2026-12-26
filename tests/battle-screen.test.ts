@@ -506,8 +506,8 @@ test("nine-player layout is turn ordered and exposes responsive overflow", () =>
     [...listed].sort((left, right) => left - right),
     "player list follows turn order"
   );
-  assert.match(BATTLE_SCREEN_STYLES, /@media \(max-width: 64rem\)/u);
-  assert.match(BATTLE_SCREEN_STYLES, /@media \(max-width: 44rem\)/u);
+  assert.match(BATTLE_SCREEN_STYLES, /@media \(max-width: 1079px\)/u);
+  assert.match(BATTLE_SCREEN_STYLES, /@media \(orientation: portrait\) and \(max-width: 700px\)/u);
   assert.match(BATTLE_SCREEN_STYLES, /overflow-x: auto/u);
   assert.match(BATTLE_SCREEN_STYLES, /:focus-visible/u);
 });

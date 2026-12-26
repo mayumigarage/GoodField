@@ -70,6 +70,8 @@ import {
   toggleHandActionMode,
   updateExchangeDraft,
   synchronizeUiState,
+  correctClock,
+  initialUiState,
   tradeActionForDraft,
   tradePaymentPreview
 } from "./ui-machine.ts";
@@ -188,6 +190,7 @@ function renderCardArt(
     class="${imageClass}"
     src="/images/cards/${encodeURIComponent(cardDefinitionId)}.png"
     alt=""
+    draggable="false"
   >`;
 }
 
@@ -3001,6 +3004,16 @@ export function renderPresentationRegion(
   </aside>`;
 }
 
+function renderCardDetail(
+  cardDefinitionId: string | null,
+  customCards: MatchCustomCards
+): string {
+  return cardDefinitionId !== null &&
+    findCardDefinition(cardDefinitionId, customCards)
+    ? `<div class="gf-card-detail" data-card-detail aria-live="polite">${renderFieldCard(cardDefinitionId, customCards)}</div>`
+    : "";
+}
+
 export function renderBattleScreen(
   view: GameViewState,
   ui: UiInteractionState,
@@ -3242,12 +3255,7 @@ export function renderBattleScreen(
         >起こした奇跡</button>
       </h2>
     </div>
-    ${
-      hoveredCardDefinitionId !== null &&
-      findCardDefinition(hoveredCardDefinitionId, view.customCards)
-        ? `<div class="gf-card-detail" data-card-detail aria-live="polite">${renderFieldCard(hoveredCardDefinitionId, view.customCards)}</div>`
-        : ""
-    }
+    ${renderCardDetail(hoveredCardDefinitionId, view.customCards)}
   </section>
 
   <section
@@ -3346,6 +3354,89 @@ function defaultCommandId(): string {
   return `ui-command-${Date.now()}-${localCommandSequence}`;
 }
 
+/** The longest time a pressed button may hold back a redraw. */
+export const PRESS_HOLD_LIMIT_MS = 3_000;
+/** How long a click may take to follow the release of the pointer. */
+export const CLICK_AFTER_RELEASE_MS = 400;
+
+/**
+ * Holds redraws back while a button is being pressed. A redraw replaces every
+ * button, and a click is lost when its button goes away between the press and
+ * the release. Every way out of a press draws again: the click itself, a
+ * cancelled press, a release without a click, or simply taking too long.
+ */
+export class PressGuard {
+  readonly #draw: () => void;
+  #pointerId: number | null = null;
+  #timer: ReturnType<typeof setTimeout> | null = null;
+  #drawIsWaiting = false;
+
+  constructor(draw: () => void) {
+    this.#draw = draw;
+  }
+
+  requestDraw(): void {
+    if (this.#pointerId !== null) {
+      this.#drawIsWaiting = true;
+      return;
+    }
+    this.#drawIsWaiting = false;
+    this.#draw();
+  }
+
+  press(pointerId: number): void {
+    this.#pointerId = pointerId;
+    this.#endAfter(PRESS_HOLD_LIMIT_MS);
+  }
+
+  /** The click comes after the release, so the button has to stay a bit. */
+  release(pointerId: number): void {
+    if (pointerId === this.#pointerId) this.#endAfter(CLICK_AFTER_RELEASE_MS);
+  }
+
+  cancel(pointerId: number): void {
+    if (pointerId === this.#pointerId) this.end();
+  }
+
+  /** Ends the press; true when it had held a redraw back. */
+  end(): boolean {
+    this.dispose();
+    if (!this.#drawIsWaiting) return false;
+    this.requestDraw();
+    return true;
+  }
+
+  dispose(): void {
+    this.#pointerId = null;
+    if (this.#timer !== null) clearTimeout(this.#timer);
+    this.#timer = null;
+  }
+
+  #endAfter(ms: number): void {
+    if (this.#timer !== null) clearTimeout(this.#timer);
+    this.#timer = setTimeout(() => this.end(), ms);
+  }
+}
+
+/**
+ * The button that does the same as the pressed one after a redraw, or null
+ * when the newest board no longer offers it.
+ */
+export function sameButtonAfterRedraw<
+  T extends { dataset: DOMStringMap; disabled?: boolean }
+>(pressed: { dataset: DOMStringMap }, buttons: Iterable<T>): T | null {
+  const names = Object.keys(pressed.dataset);
+  for (const button of buttons) {
+    if (
+      Object.keys(button.dataset).length === names.length &&
+      names.every((name) => button.dataset[name] === pressed.dataset[name])
+    ) {
+      return button.disabled ? null : button;
+    }
+  }
+  return null;
+}
+
 export function mountBattleScreen(
   container: HTMLElement,
   view: GameViewState,
@@ -3372,13 +3463,15 @@ export function mountBattleScreen(
   let mutedSoundEventSeqThrough = 0;
   const createCommandId = interactions.createCommandId ?? defaultCommandId;
   const now = interactions.now ?? Date.now;
+  const pressGuard = new PressGuard(() => drawAndBind());
+  const renderAndBind = (): void => pressGuard.requestDraw();
   const update = (next: UiInteractionState): void => {
     if (next === currentUi) return;
     currentUi = next;
     interactions.onUiStateChange?.(currentUi);
     renderAndBind();
   };
-  const renderAndBind = (): void => {
+  const drawAndBind = (): void => {
     const renderNow = now();
     container.innerHTML = renderBattleScreen(
       currentView,
@@ -3713,10 +3806,63 @@ export function mountBattleScreen(
       ?.dataset.cardDefinitionId;
     if (!id || id === hoveredCardDefinitionId) return;
     hoveredCardDefinitionId = id;
-    renderAndBind();
+    // Only the detail changes: redrawing the hand here would take away the
+    // very button that is about to be pressed.
+    const detail = renderCardDetail(id, currentView.customCards);
+    const shown = container.querySelector("[data-card-detail]");
+    if (shown) {
+      shown.outerHTML = detail;
+    } else {
+      container
+        .querySelector(".gf-miracles")
+        ?.insertAdjacentHTML("beforeend", detail);
+    }
   };
   container.addEventListener("mouseover", showCardDetail);
   container.addEventListener("focusin", showCardDetail);
+
+  const pressStarted = (event: PointerEvent): void => {
+    if (event.button !== 0 || !(event.target instanceof Element)) return;
+    if (!event.target.closest("button, a")) return;
+    pressGuard.press(event.pointerId);
+    // A finger does not hover. Showing the detail now, and not from the mouse
+    // events a browser makes up after the tap, keeps those from changing the
+    // page right before the click.
+    showCardDetail(event);
+  };
+  const pressReleased = (event: PointerEvent): void =>
+    pressGuard.release(event.pointerId);
+  const pressCancelled = (event: PointerEvent): void =>
+    pressGuard.cancel(event.pointerId);
+  const pressInterrupted = (): void => {
+    pressGuard.end();
+  };
+  // Runs before the button's own handler. When the board has changed during
+  // the press, the click goes to the same button on the newest board instead.
+  const pressClicked = (event: MouseEvent): void => {
+    const button =
+      event.target instanceof Element
+        ? event.target.closest<HTMLElement>("button, a")
+        : null;
+    if (!pressGuard.end() || !button) return;
+    // A plain link works by itself, even after the redraw removed it.
+    if (Object.keys(button.dataset).length === 0) return;
+    event.stopPropagation();
+    event.preventDefault();
+    sameButtonAfterRedraw(
+      button,
+      container.querySelectorAll<HTMLButtonElement | HTMLAnchorElement>(
+        "button, a"
+      )
+    )?.click();
+  };
+  // The release can happen anywhere, even outside of the battle screen.
+  const page = container.ownerDocument?.defaultView ?? null;
+  container.addEventListener("pointerdown", pressStarted);
+  container.addEventListener("click", pressClicked, true);
+  page?.addEventListener("pointerup", pressReleased);
+  page?.addEventListener("pointercancel", pressCancelled);
+  page?.addEventListener("blur", pressInterrupted);
 
   const playEventSound = (
     event: DomainEvent,
@@ -3892,8 +4038,17 @@ export function mountBattleScreen(
     applyRealtimeMessage(message, nowMs = now()) {
       if (disposed || message.type === "SYNC_ERROR") return;
       if (message.matchId !== currentView.matchId) return;
-      // Its events still have to play even when its view is outdated.
-      if (!isOutdated(message.snapshot)) currentView = message.snapshot;
+      if (message.type === "FULL_SNAPSHOT" && message.reason === "CLIENT_AHEAD") {
+        // The server went back, for example to a backup. Its state counts.
+        currentView = message.snapshot;
+        currentUi = {
+          ...initialUiState(),
+          clockOffsetMs: currentUi.clockOffsetMs ?? 0
+        };
+      } else if (!isOutdated(message.snapshot)) {
+        // Its events still have to play even when its view is outdated.
+        currentView = message.snapshot;
+      }
       if (message.type === "FULL_SNAPSHOT") {
         waitingSoundEvents = [];
         mutedSoundEventSeqThrough = Math.max(
@@ -3919,7 +4074,12 @@ export function mountBattleScreen(
         }
       }
       playCurrentPresentationSound();
-      const nextUi = synchronizeUiState(currentUi, currentView);
+      const nextUi = correctClock(
+        synchronizeUiState(currentUi, currentView),
+        message.serverTime,
+        nowMs,
+        currentView
+      );
       if (nextUi === currentUi) {
         renderAndBind();
       } else {
@@ -3938,6 +4098,12 @@ export function mountBattleScreen(
       if (disposed) return;
       disposed = true;
       stopDeadlineTimer();
+      pressGuard.dispose();
+      container.removeEventListener("pointerdown", pressStarted);
+      container.removeEventListener("click", pressClicked, true);
+      page?.removeEventListener("pointerup", pressReleased);
+      page?.removeEventListener("pointercancel", pressCancelled);
+      page?.removeEventListener("blur", pressInterrupted);
       container.removeEventListener("click", playInteractionSound);
       container.removeEventListener("click", playRulebookSound);
       container.removeEventListener("mouseover", showCardDetail);
@@ -4001,7 +4167,7 @@ export const BATTLE_SCREEN_STYLES = `
   --gf-active: #008f6f;
   --gf-acting: #d6a53c;
   --gf-target: #dd6699;
-  inline-size: 1080px;
+  inline-size: min(1080px, 100%);
   min-block-size: 720px;
   margin-inline: auto;
   padding: 30px 10px;
@@ -4703,74 +4869,6 @@ export const BATTLE_SCREEN_STYLES = `
   outline-offset: 0.2rem;
 }
 
-@media (max-width: 64rem) {
-  .gf-battle-screen {
-    grid-template-columns: minmax(14rem, 0.85fr) minmax(20rem, 1.4fr);
-    grid-template-areas:
-      "header header"
-      "players action"
-      "players response"
-      "miracles hand"
-      "controls controls"
-      "result result";
-    grid-template-rows: auto;
-  }
-
-  .gf-player-list {
-    max-block-size: 40rem;
-  }
-}
-
-@media (max-width: 44rem) {
-  .gf-battle-screen {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas:
-      "header"
-      "players"
-      "action"
-      "response"
-      "miracles"
-      "hand"
-      "controls"
-      "result";
-  }
-
-  .gf-header {
-    grid-template-columns: 1fr auto;
-  }
-
-  .gf-header__identity {
-    grid-column: 1 / -1;
-    grid-row: 1;
-    order: -1;
-  }
-
-  .gf-header__turn {
-    display: none;
-  }
-
-  .gf-player-list {
-    max-block-size: none;
-    grid-auto-columns: minmax(14rem, 78vw);
-    grid-auto-flow: column;
-    grid-template-columns: none;
-    overflow-x: auto;
-    overscroll-behavior-inline: contain;
-    scroll-snap-type: inline proximity;
-  }
-
-  .gf-player-list__item {
-    scroll-snap-align: start;
-  }
-
-  .gf-card-list {
-    grid-auto-columns: minmax(8.5rem, 42vw);
-    grid-auto-flow: column;
-    grid-template-columns: none;
-    overflow-x: auto;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .gf-battle-screen {
     scroll-behavior: auto;
@@ -4786,10 +4884,12 @@ export const BATTLE_SCREEN_STYLES = `
   --gf-text: #4f4f4f;
   --gf-muted: #668888;
   --gf-accent: #dd7799;
+  /* One pixel of the 1080px board, so that fixed lengths shrink with it. */
+  --gf-px: min(1px, 100cqi / 1080);
   position: relative;
   isolation: isolate;
   container-type: inline-size;
-  inline-size: 1080px;
+  inline-size: min(1080px, 100%);
   min-block-size: 0;
   aspect-ratio: 3 / 2;
   margin-inline: auto;
@@ -5346,10 +5446,10 @@ export const BATTLE_SCREEN_STYLES = `
   position: absolute;
   top: 0;
   left: 0;
-  inline-size: 620px;
+  inline-size: calc(620 * var(--gf-px));
   block-size: 7.5%;
   display: grid;
-  grid-template-columns: 280px 60px 280px;
+  grid-template-columns: calc(280 * var(--gf-px)) calc(60 * var(--gf-px)) calc(280 * var(--gf-px));
   align-items: start;
 }
 
@@ -5361,7 +5461,7 @@ export const BATTLE_SCREEN_STYLES = `
 .gf-action__target {
   min-inline-size: 0;
   min-block-size: 0;
-  block-size: 30px;
+  block-size: calc(30 * var(--gf-px));
   display: grid;
   place-items: center;
   overflow: hidden;
@@ -5384,7 +5484,7 @@ export const BATTLE_SCREEN_STYLES = `
   position: absolute;
   margin-inline-start: -24.5%;
   inline-size: 2.7778cqi;
-  max-inline-size: 20px;
+  max-inline-size: calc(20 * var(--gf-px));
   aspect-ratio: 1;
   border-radius: 50%;
   background: #aaaaaa;
@@ -5392,7 +5492,7 @@ export const BATTLE_SCREEN_STYLES = `
 }
 
 .gf-action__arrow {
-  block-size: 60px;
+  block-size: calc(60 * var(--gf-px));
   display: grid;
   place-items: center;
   color: #ff66aa;
@@ -5400,7 +5500,7 @@ export const BATTLE_SCREEN_STYLES = `
   font-weight: 900;
   line-height: 1;
   text-align: center;
-  transform: translateY(-15px);
+  transform: translateY(calc(-15 * var(--gf-px)));
 }
 
 .gf-action__progress {
@@ -5464,14 +5564,14 @@ export const BATTLE_SCREEN_STYLES = `
   display: grid;
   grid-auto-flow: row;
   grid-auto-columns: auto;
-  grid-auto-rows: 90px;
-  gap: 10px;
+  grid-auto-rows: calc(90 * var(--gf-px));
+  gap: calc(10 * var(--gf-px));
   align-content: start;
   overflow: hidden;
 }
 
 .gf-action__stack .gf-field-card {
-  block-size: 90px;
+  block-size: calc(90 * var(--gf-px));
   aspect-ratio: 10 / 3;
 }
 
@@ -5490,7 +5590,7 @@ export const BATTLE_SCREEN_STYLES = `
 }
 
 .gf-action__stack[data-stacked="true"] > .gf-field-card + .gf-field-card {
-  margin-block-start: -54px;
+  margin-block-start: calc(-54 * var(--gf-px));
 }
 
 .gf-action__stack--defense:empty {
@@ -5595,10 +5695,10 @@ export const BATTLE_SCREEN_STYLES = `
 
 .gf-trade-swap .gf-trade-swap__product {
   position: absolute;
-  top: 100px;
+  top: calc(100 * var(--gf-px));
   left: 53.125%;
   inline-size: 46.875%;
-  block-size: 90px;
+  block-size: calc(90 * var(--gf-px));
   aspect-ratio: auto;
 }
 
@@ -5612,9 +5712,9 @@ export const BATTLE_SCREEN_STYLES = `
 
 .gf-trade-swap__coin {
   position: absolute;
-  top: 164px;
-  inline-size: 157px;
-  block-size: 157px;
+  top: calc(164 * var(--gf-px));
+  inline-size: calc(157 * var(--gf-px));
+  block-size: calc(157 * var(--gf-px));
   display: grid;
   place-items: center;
   border: 2px solid #eee8a8;
@@ -5626,11 +5726,11 @@ export const BATTLE_SCREEN_STYLES = `
 }
 
 .gf-trade-swap[data-trade-kind="SELL"] .gf-trade-swap__coin {
-  left: calc(23.4375% - 78px);
+  left: calc(23.4375% - 78 * var(--gf-px));
 }
 
 .gf-trade-swap[data-trade-kind="BUY"] .gf-trade-swap__coin {
-  left: calc(76.5625% - 78px);
+  left: calc(76.5625% - 78 * var(--gf-px));
 }
 
 .gf-trade-swap[data-trade-stage="SWAP"][data-trade-kind="SELL"] .gf-trade-swap__coin {
@@ -5652,17 +5752,17 @@ export const BATTLE_SCREEN_STYLES = `
 }
 
 .gf-trade-swap[data-trade-kind="SELL"][data-trade-stage="PRICE"] .gf-trade-swap__coin {
-  left: calc(76.5625% - 78px);
+  left: calc(76.5625% - 78 * var(--gf-px));
 }
 
 /* A guardian theft carries the coin from the robbed player to the guardian
    portrait in the right lane. */
 .gf-trade-swap .gf-trade-swap__guardian {
   position: absolute;
-  top: 152px;
-  left: calc(76.5625% - 90px);
-  inline-size: 180px;
-  block-size: 180px;
+  top: calc(152 * var(--gf-px));
+  left: calc(76.5625% - 90 * var(--gf-px));
+  inline-size: calc(180 * var(--gf-px));
+  block-size: calc(180 * var(--gf-px));
   display: grid;
   place-items: center;
   border: 6px solid #fff4;
@@ -5672,17 +5772,17 @@ export const BATTLE_SCREEN_STYLES = `
   box-shadow:
     0 0 2.5rem rgb(255 220 120 / 85%),
     0 12px 30px rgb(0 0 0 / 35%);
-  font-size: 64px;
+  font-size: calc(64 * var(--gf-px));
   object-fit: cover;
 }
 
 .gf-trade-swap[data-trade-kind="GUARDIAN"] .gf-trade-swap__coin {
   z-index: 1;
-  left: calc(76.5625% - 78px);
+  left: calc(76.5625% - 78 * var(--gf-px));
 }
 
 .gf-trade-swap[data-trade-kind="GUARDIAN"][data-trade-stage="PRICE"] .gf-trade-swap__coin {
-  left: calc(23.4375% - 78px);
+  left: calc(23.4375% - 78 * var(--gf-px));
 }
 
 .gf-trade-swap[data-trade-stage="SWAP"][data-trade-kind="GUARDIAN"] .gf-trade-swap__coin {
@@ -5719,7 +5819,7 @@ export const BATTLE_SCREEN_STYLES = `
   top: 48%;
   left: 23.4375%;
   inline-size: 46.875%;
-  block-size: 90px;
+  block-size: calc(90 * var(--gf-px));
   display: grid;
   place-items: center;
   border: 3px solid #ffdde8;
@@ -5752,21 +5852,21 @@ export const BATTLE_SCREEN_STYLES = `
 
 @keyframes gf-trade-coin-left {
   from {
-    left: calc(76.5625% - 78px);
+    left: calc(76.5625% - 78 * var(--gf-px));
   }
 
   to {
-    left: calc(23.4375% - 78px);
+    left: calc(23.4375% - 78 * var(--gf-px));
   }
 }
 
 @keyframes gf-trade-coin-right {
   from {
-    left: calc(23.4375% - 78px);
+    left: calc(23.4375% - 78 * var(--gf-px));
   }
 
   to {
-    left: calc(76.5625% - 78px);
+    left: calc(76.5625% - 78 * var(--gf-px));
   }
 }
 
@@ -5800,8 +5900,8 @@ export const BATTLE_SCREEN_STYLES = `
 .gf-action__result[data-result="hit"],
 .gf-action__result[data-result="miss"] {
   --gf-effect-rest-y: 0%;
-  top: -8px;
-  block-size: 90px;
+  top: calc(-8 * var(--gf-px));
+  block-size: calc(90 * var(--gf-px));
   animation-duration: 233ms;
 }
 
@@ -6207,7 +6307,7 @@ export const BATTLE_SCREEN_STYLES = `
   grid-template-columns: 30% 70%;
   grid-template-rows: 38% 62%;
   overflow: hidden;
-  border: 5px solid #55bb99;
+  border: calc(5 * var(--gf-px)) solid #55bb99;
   border-radius: 6px;
   color: #4f4f4f;
   background: #ddffcc;
@@ -6685,7 +6785,7 @@ export const BATTLE_SCREEN_STYLES = `
 
 .gf-miracles .gf-card {
   min-block-size: 0;
-  border: 5px solid #55bb99;
+  border: calc(5 * var(--gf-px)) solid #55bb99;
   border-radius: 6px;
   background: #ddffcc;
   box-shadow: 0 0 0 1px #668888;
@@ -7006,7 +7106,7 @@ export const BATTLE_SCREEN_STYLES = `
   padding: 0 !important;
   display: grid;
   place-items: center;
-  border: 5px solid #999999 !important;
+  border: calc(5 * var(--gf-px)) solid #999999 !important;
   border-radius: 0 !important;
   background: #e6e6e6 !important;
   box-shadow: inset 0 0 0 2px #f4f4f4;
@@ -7242,7 +7342,7 @@ export const BATTLE_SCREEN_STYLES = `
   left: 2.7778%;
   inline-size: 27.7778%;
   padding: 1.5% 2%;
-  border: 5px solid #55bb99;
+  border: calc(5 * var(--gf-px)) solid #55bb99;
   border-radius: 10px;
   color: #4f4f4f;
   background: rgb(221 255 204 / 97%);
@@ -7331,43 +7431,687 @@ export const BATTLE_SCREEN_STYLES = `
   outline-offset: 2px;
 }
 
-@media (max-width: 64rem) {
-  .gf-battle-screen {
-    grid-template-areas: none;
-    grid-template-columns: none;
-    grid-template-rows: none;
+/* A board below its full size: keep what has a smallest size in its place. */
+@media (max-width: 1079px) {
+  .gf-player__seat {
+    block-size: auto;
   }
 
-  .gf-player-list {
-    max-block-size: none;
+  .gf-header__gf {
+    grid-auto-flow: column;
+    place-content: center;
+    column-gap: 0.3em;
+    white-space: nowrap;
+  }
+
+  .gf-action__summary div:first-child,
+  .gf-action__defense-summary div {
+    border-width: calc(4 * var(--gf-px));
+  }
+
+  .gf-response__actions button {
+    white-space: nowrap;
+  }
+
+  .gf-response__actions [data-confirm-buy],
+  .gf-response__actions [data-decline-buy] {
+    padding: 0;
+    font-size: clamp(11px, 2.5926cqi, 28px);
   }
 }
 
-@media (max-width: 44rem) {
+/* A phone on its side: the same board, small enough for its height too. */
+@media (orientation: landscape) and (max-width: 1079px) and (max-height: 500px) {
   .gf-battle-screen {
-    grid-template-areas: none;
-    grid-template-columns: none;
+    inline-size: min(1080px, 100%, 150svh);
+  }
+}
+
+/* A phone held upright: one column, with the buttons in a bar at the bottom.
+   The bar is fixed to the window, so nothing around it may become a containing
+   block. That is why the size container is given up here; the cqi lengths then
+   measure the window, which the board fills. */
+@media (orientation: portrait) and (max-width: 700px) {
+  .gf-battle-screen {
+    --gf-px: calc((100cqi - 16px) / 640);
+    --gf-bar: 58px;
+    --gf-hand-row: 72px;
+    --gf-footer: 26px;
+    container-type: normal;
+    min-block-size: 100svh;
+    aspect-ratio: auto;
+    padding-block-end: var(--gf-bar);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 40px repeat(3, auto) 1fr var(--gf-footer);
+    grid-template-areas:
+      "header"
+      "action"
+      "players"
+      "miracles"
+      "hand"
+      "footer";
+    row-gap: 6px;
   }
 
-  .gf-header {
-    grid-template-columns: none;
+  .gf-battle-screen :is(button, a) {
+    touch-action: manipulation;
+  }
+
+  .gf-header,
+  .gf-players,
+  .gf-action,
+  .gf-miracles,
+  .gf-hand,
+  .gf-battle-footer {
+    position: relative;
+    inset: auto;
+    inline-size: auto;
+    block-size: auto;
+  }
+
+  .gf-players,
+  .gf-action,
+  .gf-miracles,
+  .gf-hand {
+    margin-inline: 8px;
+  }
+
+  .gf-players,
+  .gf-miracles,
+  .gf-hand {
+    z-index: 1;
+  }
+
+  .gf-header__link {
+    top: 4px;
+    inline-size: 48px;
+    block-size: 32px;
+    font-size: 24px;
+  }
+
+  .gf-header__link:first-child {
+    left: 8px;
+  }
+
+  .gf-header__link:last-child {
+    right: 8px;
+    inline-size: 72px;
+    font-size: 14px;
   }
 
   .gf-header__identity {
-    grid-column: auto;
-    grid-row: auto;
+    inset: 0 88px 0 64px;
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px;
   }
 
-  .gf-player-list,
-  .gf-card-list {
-    grid-auto-flow: unset;
-    grid-template-columns: unset;
-    overflow-x: auto;
+  .gf-header__mode,
+  .gf-header__gf {
+    position: static;
+    inline-size: auto;
+    block-size: auto;
+  }
+
+  .gf-header__mode {
+    min-inline-size: 0;
+    flex: 1;
+    overflow: hidden;
+    font-size: 14px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .gf-header__gf {
+    padding: 6px 12px;
+    display: block;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+
+  /* The field: names, cards, then the totals below them. */
+  .gf-action {
+    block-size: calc(290 * var(--gf-px) + 70px);
+  }
+
+  .gf-action__route {
+    inline-size: 100%;
+    block-size: 24px;
+    grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr);
+  }
+
+  .gf-action__actor,
+  .gf-action__target {
+    block-size: 24px;
+    padding-inline: 8px;
+    display: block;
+    font-size: 13px;
+    line-height: 22px;
+    text-align: center;
+  }
+
+  .gf-action__actor::before,
+  .gf-action__target::before {
+    content: none;
+  }
+
+  .gf-action__arrow {
+    block-size: 24px;
+    font-size: 24px;
+    transform: none;
+  }
+
+  .gf-action__progress,
+  .gf-action__activity {
+    top: 25px;
+    font-size: 11px;
+    line-height: 12px;
+  }
+
+  .gf-action__content {
+    top: 38px;
+    left: 0;
+    block-size: calc(290 * var(--gf-px));
+  }
+
+  .gf-action__summary,
+  .gf-action__defense-summary {
+    top: auto;
+    bottom: 0;
+    inline-size: 46.875%;
+    block-size: 26px;
+  }
+
+  .gf-action__summary {
+    left: 0;
+  }
+
+  .gf-action__defense-summary {
+    right: 0;
+  }
+
+  .gf-action__summary div:first-child,
+  .gf-action__defense-summary div {
+    border-width: 2px;
+  }
+
+  .gf-action__summary dd,
+  .gf-action__defense-summary dd {
+    font-size: 16px;
+    line-height: 1;
+  }
+
+  .gf-action__forgive,
+  .gf-action__forgive--trade {
+    top: calc(100% + 6px);
+    left: 53.125%;
+    inline-size: 46.875%;
+    block-size: 26px;
+    font-size: 16px;
+  }
+
+  .gf-field-card__name {
+    font-size: 11px;
+  }
+
+  .gf-field-card__effect {
+    font-size: 10px;
+  }
+
+  .gf-field-card__price {
+    font-size: 10px;
+  }
+
+  .gf-field-card__cost {
+    font-size: 9px;
+  }
+
+  .gf-presentation {
+    top: 110px;
+    left: 8px;
+    inline-size: calc(100% - 16px);
+    padding: 12px;
+  }
+
+  .gf-presentation__eyebrow {
+    font-size: 11px;
+  }
+
+  .gf-presentation__title {
+    font-size: 22px;
+  }
+
+  .gf-presentation__detail {
+    font-size: 13px;
+  }
+
+  .gf-guardian-summon {
+    top: 170px;
+    inline-size: 180px;
+  }
+
+  /* 両替: a row of steps for MP and one for money, each a finger high. */
+  .gf-action__content:has([data-exchange-total]) > .gf-action__stack {
+    visibility: hidden;
+  }
+
+  .gf-exchange[data-exchange-total] {
+    inset: 0 0 auto;
+    display: grid;
+    grid-template-columns: 32px repeat(4, minmax(0, 1fr));
+    grid-template-rows: 36px 46px 46px;
+    gap: 6px;
+    align-items: center;
+    color: #4f4f4f;
+    font-weight: 700;
+    text-align: center;
+  }
+
+  .gf-exchange[data-exchange-total]::before {
+    grid-area: 2 / 1;
+    content: "MP";
+  }
+
+  .gf-exchange[data-exchange-total]::after {
+    grid-area: 3 / 1;
+    content: "¥";
+  }
+
+  .gf-exchange[data-exchange-total] > .gf-exchange__readout {
+    position: static;
+    grid-area: 1 / 1 / auto / -1;
+    inline-size: 100%;
+    block-size: 100%;
+    font-size: 15px;
+  }
+
+  .gf-exchange__readout {
+    font-size: 12px;
+  }
+
+  .gf-exchange__adjust {
+    position: static;
+    inline-size: 100%;
+    block-size: 100%;
+    font-size: 18px;
+  }
+
+  .gf-exchange__adjust[data-exchange-column="1"] {
+    grid-row: 2;
+  }
+
+  .gf-exchange__adjust[data-exchange-column="2"] {
+    grid-row: 3;
+  }
+
+  .gf-exchange__adjust[data-exchange-row="1"] {
+    grid-column: 2;
+  }
+
+  .gf-exchange__adjust[data-exchange-row="2"] {
+    grid-column: 3;
+  }
+
+  .gf-exchange__adjust[data-exchange-row="4"] {
+    grid-column: 4;
+  }
+
+  .gf-exchange__adjust[data-exchange-row="5"] {
+    grid-column: 5;
+  }
+
+  .gf-battle-screen[data-player-count] .gf-player-list {
+    block-size: auto;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: none;
+    grid-auto-rows: minmax(46px, auto);
+    gap: 6px;
+  }
+
+  .gf-player {
+    padding: 4px 10px 4px 26px;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    gap: 4px;
+    border-radius: 23px 8px 8px 23px;
+  }
+
+  .gf-player__seat {
+    top: calc(50% - 6px);
+    left: 8px;
+    inline-size: 12px;
+    block-size: 12px;
+  }
+
+  .gf-player__header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 4px;
+  }
+
+  .gf-battle-screen .gf-player .gf-player__name.gf-player__name {
+    font-size: 13px;
+    line-height: 1.2;
+    text-align: start;
+  }
+
+  .gf-player__guardian {
+    max-inline-size: 76px;
+    font-size: 10px;
+  }
+
+  .gf-player__guardian-art {
+    inline-size: 16px;
+    block-size: 16px;
+  }
+
+  .gf-player__calamities {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .gf-calamity-chip {
+    font-size: 10px;
+  }
+
+  .gf-resources {
+    grid-template-columns: 1fr 1fr 1.2fr;
+    gap: 6px;
+  }
+
+  .gf-resources dt {
+    font-size: 10px;
+  }
+
+  .gf-resources dd {
+    font-size: 14px;
+    line-height: 1.1;
+  }
+
+  .gf-cast-miracle {
+    block-size: 24px;
+  }
+
+  .gf-cast-miracle__image {
+    block-size: 24px;
+  }
+
+  /* Always as high as the detail, so that no card moves under the finger. */
+  .gf-miracles {
+    block-size: 62px;
+    display: grid;
+    grid-template-columns: 76px minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .gf-miracles > .gf-section-heading {
+    position: relative;
+    inline-size: auto;
+    block-size: auto;
+    margin: 0;
+    text-align: center;
+  }
+
+  .gf-miracles .gf-section-heading h2 {
+    font-size: 13px;
+  }
+
+  .gf-miracles .gf-section-heading h2::before {
+    display: block;
+    margin: 0;
+  }
+
+  .gf-miracles__toggle {
+    max-inline-size: 4.2em;
+  }
+
+  .gf-miracles__toggle::after {
+    position: absolute;
+    inset: 0;
+    content: "";
+  }
+
+  .gf-miracles:not(:has(.gf-card-detail))::after {
+    display: grid;
+    place-items: center;
+    border: 1px dashed #668888;
+    border-radius: 6px;
+    color: #4f6f6f;
+    background: rgb(238 255 238 / 55%);
+    font-size: 12px;
+    content: "カードを押すと説明が出ます";
+  }
+
+  .gf-miracles .gf-card-detail {
+    min-inline-size: 0;
+    block-size: 100%;
+    margin: 0;
+  }
+
+  .gf-card-detail .gf-field-card {
+    grid-template-columns: 56px minmax(0, 1fr);
+    grid-template-rows: 20px minmax(0, 1fr);
+  }
+
+  .gf-card-detail .gf-field-card__name {
+    font-size: 13px;
+  }
+
+  .gf-card-detail .gf-field-card__effect {
+    padding: 2px 34px 0 4px;
+    font-size: 12px;
+  }
+
+  .gf-hand::before {
+    content: none;
   }
 
   .gf-hand .gf-card-list {
-    grid-auto-flow: row;
-    grid-template-columns: repeat(9, minmax(0, 1fr));
+    block-size: auto;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-rows: none;
+    grid-auto-rows: var(--gf-hand-row);
+    gap: 4px;
+    overflow: visible;
+  }
+
+  .gf-hand .gf-empty {
+    grid-column: 1 / -1;
+  }
+
+  .gf-hand .gf-card.gf-card--miracle[data-card-category] {
+    grid-area: auto;
+  }
+
+  .gf-hand .gf-card__button {
+    block-size: 100%;
+    place-items: start center;
+  }
+
+  .gf-hand .gf-card__mark {
+    block-size: calc(var(--gf-hand-row) - 18px);
+  }
+
+  .gf-hand .gf-card__image {
+    object-fit: contain;
+  }
+
+  .gf-hand .gf-card__effect {
+    top: auto;
+    bottom: 0;
+    min-block-size: 18px;
+    display: block;
+    font-size: 11px;
+    line-height: 18px;
+    text-overflow: ellipsis;
+  }
+
+  .gf-hand .gf-card--miracle::after {
+    inline-size: 16px;
+    font-size: 11px;
+  }
+
+  .gf-battle-footer {
+    padding-inline: 12px 8px;
+  }
+
+  .gf-battle-footer__name {
+    inline-size: 50%;
+    font-size: 13px;
+  }
+
+  .gf-battle-footer__sound {
+    --gf-sound-bar: 8px;
+    --gf-sound-icon: 18px;
+    block-size: 18px;
+  }
+
+  .gf-controls {
+    position: fixed;
+    z-index: 3;
+    inset: auto 0 0;
+    inline-size: auto;
+    block-size: var(--gf-bar);
+    display: grid;
+    place-items: center;
+    background: #007a5f;
+  }
+
+  .gf-controls__prompt {
+    position: static;
+    inline-size: auto;
+    block-size: auto;
+    margin: 0;
+    padding-inline: 60px;
+    clip-path: none;
+    color: #eeffee;
+    font-size: 14px;
+  }
+
+  .gf-battle-screen[data-ui-mode="CONFIRMING_TRADE"] .gf-controls__prompt {
+    visibility: hidden;
+  }
+
+  .gf-controls__actions {
+    display: none;
+  }
+
+  .gf-input-status.gf-input-status--deadline {
+    inset: 0 0 auto;
+  }
+
+  .gf-input-status--deadline .gf-input-status__bar {
+    block-size: 5px;
+  }
+
+  .gf-hand-action-toggle {
+    top: 7px;
+    right: 8px;
+    left: auto;
+    inline-size: 46px;
+    block-size: 46px;
+  }
+
+  .gf-action__confirm,
+  .gf-action__pray,
+  .gf-response {
+    position: fixed;
+    z-index: 7;
+    inset: auto 8px 5px;
+    inline-size: auto;
+    block-size: 46px;
+  }
+
+  .gf-battle-screen:has(.gf-hand-action-toggle)
+    :is(.gf-action__confirm, .gf-action__pray) {
+    right: 62px;
+  }
+
+  .gf-response .gf-response__actions {
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    gap: 8px;
+  }
+
+  .gf-action__confirm,
+  .gf-action__pray,
+  .gf-response__actions button,
+  .gf-response__actions [data-submit-reaction],
+  .gf-response__actions [data-submit-forgive] {
+    --gf-button: #ffcc33;
+    border-radius: 10px;
+    color: #332a00;
+    background: var(--gf-button);
+    font-size: 20px;
+    font-weight: 700;
+  }
+
+  .gf-action__pray {
+    --gf-button: #eeffee;
+    color: #006b53;
+  }
+
+  .gf-response__actions [data-submit-forgive],
+  .gf-response__actions [data-decline-buy] {
+    --gf-button: #bb4444;
+    color: #ffffff;
+  }
+
+  .gf-battle-screen :is(.gf-action__confirm, .gf-action__pray):hover,
+  .gf-battle-screen .gf-response .gf-response__actions button:not(:disabled):hover {
+    background: var(--gf-button);
+    box-shadow: none;
+  }
+
+  .gf-action__pray::after,
+  .gf-response__actions [data-submit-forgive]::after {
+    content: none;
+  }
+
+  .gf-result {
+    inline-size: min(88%, 400px);
+    padding: 24px 16px;
+  }
+
+  .gf-result h2 {
+    font-size: 36px;
+  }
+
+  .gf-primary-link {
+    min-block-size: 46px;
+    padding-inline: 24px;
+  }
+
+  .gf-exit-confirm {
+    position: fixed;
+  }
+
+  .gf-exit-confirm__panel {
+    inline-size: 84%;
+    block-size: 160px;
+  }
+
+  .gf-exit-confirm__button {
+    min-block-size: 56px;
+    font-size: 20px;
+  }
+}
+
+@media (orientation: portrait) and (max-width: 700px) and (min-height: 780px) {
+  .gf-battle-screen {
+    --gf-hand-row: 86px;
+  }
+}
+
+@media (orientation: portrait) and (max-width: 700px) and (max-height: 700px) {
+  .gf-battle-screen {
+    --gf-hand-row: 56px;
+    --gf-footer: 20px;
+    row-gap: 4px;
   }
 }
 `;
