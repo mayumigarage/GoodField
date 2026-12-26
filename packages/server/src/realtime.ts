@@ -396,7 +396,8 @@ export class RealtimeMatchHub {
       snapshot: projectGameView(
         channel.state,
         viewerPlayerId(viewer)
-      )
+      ),
+      serverTime: this.#clock()
     };
     assertSafeRealtimePayload(message);
     return message;
@@ -419,7 +420,8 @@ export class RealtimeMatchHub {
       snapshot: projectGameView(
         channel.state,
         viewerPlayerId(viewer)
-      )
+      ),
+      serverTime: this.#clock()
     };
     assertSafeRealtimePayload(message);
     return message;

@@ -1085,7 +1085,9 @@ export function mountOnlineLobby(
     if (!disposed) render();
   };
 
+  let updateCount = 0;
   const update = (nextRoom: OnlineRoom): void => {
+    updateCount += 1;
     room = nextRoom;
     if (room.status === "STARTED" && room.matchId) {
       void transport.match(room.roomId)
@@ -1099,8 +1101,12 @@ export function mountOnlineLobby(
 
   const poll = (): void => {
     if (disposed) return;
+    const countAtStart = updateCount;
     void transport.view(room.roomId)
-      .then(update)
+      .then((polled) => {
+        // An operation finished meanwhile and its answer is the newer one.
+        if (!disposed && updateCount === countAtStart) update(polled);
+      })
       .catch(report)
       .finally(() => {
         if (!disposed) timer = setTimeout(poll, pollIntervalMs);

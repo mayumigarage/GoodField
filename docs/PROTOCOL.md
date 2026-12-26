@@ -62,12 +62,15 @@ type RealtimeEventBatch = {
   eventSeq: number;
   events: DomainEvent[];
   snapshot: GameViewState;
+  serverTime?: string;
 };
 ```
 
 - `events`は接続者に公開可能なイベントだけを`eventSeq`昇順で含む。
 - 非公開イベントだけで状態が進んだ場合、`events`が空でも`eventSeq`と
   `snapshot`は最新値へ進む。
+- `serverTime`は送信時のサーバー時刻で、必ず付く。入力期限を表示するとき、端末の時計のずれを
+  補正するために使う。
 - `snapshot`を直ちに正本状態として採用し、`events`は演出キューへ順番に追加する。
 - 同じまたは古い`eventSeq`のイベントを再受信しても、状態へ二重適用しない。
 
@@ -87,6 +90,7 @@ type RealtimeFullSnapshot = {
     | "CLIENT_AHEAD";
   recentEvents: DomainEvent[];
   snapshot: GameViewState;
+  serverTime?: string;
 };
 ```
 

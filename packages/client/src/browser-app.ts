@@ -383,37 +383,41 @@ export function mountGoodFieldBrowserApp(
   let selfHumanControlled = false;
   let disposed = false;
 
-  const saveCredential = (): void => {
-    if (!credential) {
-      storage.removeItem(LOCAL_ACTOR_STORAGE_KEY);
-      return;
+  // The storage may be full or forbidden. A match must go on without it; only
+  // coming back after a reload is lost.
+  const readSaved = (key: string): string => {
+    try {
+      return storage.getItem(key) ?? "";
+    } catch {
+      return "";
     }
-    storage.setItem(
-      LOCAL_ACTOR_STORAGE_KEY,
-      JSON.stringify(credential)
-    );
+  };
+  const writeSaved = (key: string, value: string | null): void => {
+    try {
+      if (value === null) storage.removeItem(key);
+      else storage.setItem(key, value);
+    } catch {
+      // 保存できなくても動作は継続する
+    }
   };
 
-  const saveOnlineCredential = (): void => {
-    if (!onlineCredential) {
-      storage.removeItem(ONLINE_ADMISSION_STORAGE_KEY);
-      return;
-    }
-    storage.setItem(
-      ONLINE_ADMISSION_STORAGE_KEY,
-      JSON.stringify(onlineCredential)
+  const saveCredential = (): void =>
+    writeSaved(
+      LOCAL_ACTOR_STORAGE_KEY,
+      credential && JSON.stringify(credential)
     );
-  };
+
+  const saveOnlineCredential = (): void =>
+    writeSaved(
+      ONLINE_ADMISSION_STORAGE_KEY,
+      onlineCredential && JSON.stringify(onlineCredential)
+    );
 
   const setResumeCredential = (
     next: OnlineBrowserCredential | null
   ): void => {
     resumeCredential = next;
-    if (next) {
-      storage.setItem(ONLINE_RESUME_STORAGE_KEY, JSON.stringify(next));
-    } else {
-      storage.removeItem(ONLINE_RESUME_STORAGE_KEY);
-    }
+    writeSaved(ONLINE_RESUME_STORAGE_KEY, next && JSON.stringify(next));
   };
 
   const stopConnection = (): void => {
@@ -893,20 +897,6 @@ export function mountGoodFieldBrowserApp(
     saveCredential();
     onlineCredential = null;
     saveOnlineCredential();
-    const readSaved = (key: string): string => {
-      try {
-        return storage.getItem(key) ?? "";
-      } catch {
-        return "";
-      }
-    };
-    const writeSaved = (key: string, value: string): void => {
-      try {
-        storage.setItem(key, value);
-      } catch {
-        // 保存できなくても動作は継続する
-      }
-    };
     let displayName = readSaved(SAVED_DISPLAY_NAME_STORAGE_KEY) || "Player";
 
     const renderFrame = (
@@ -996,6 +986,15 @@ export function mountGoodFieldBrowserApp(
       });
     };
 
+    /** Leaving while a request runs would lose the screen it is answered on. */
+    const lockSetup = (locked: boolean): void => {
+      for (const button of root.querySelectorAll<HTMLButtonElement>(
+        '[data-open-decks], [data-stage-back], form button[type="submit"]'
+      )) {
+        button.disabled = locked;
+      }
+    };
+
     const bindLocalForm = (userDecks: readonly DeckPreset[]): void => {
       const form = root.querySelector<HTMLFormElement>(
         "[data-local-match-form]"
@@ -1003,9 +1002,6 @@ export function mountGoodFieldBrowserApp(
       form?.addEventListener("submit", (event) => {
         event.preventDefault();
         if (!form || disposed) return;
-        const submit = form.querySelector<HTMLButtonElement>(
-          'button[type="submit"]'
-        );
         const formData = new FormData(form);
         const selectedDisplayName = String(
           formData.get("displayName") ?? ""
@@ -1015,7 +1011,7 @@ export function mountGoodFieldBrowserApp(
           String(formData.get("deckPresetId") ?? ""),
           userDecks
         );
-        if (submit) submit.disabled = true;
+        lockSetup(true);
         renderNotice("試合を準備しています…");
         void transport.createMatch(
           selectedDisplayName,
@@ -1031,7 +1027,7 @@ export function mountGoodFieldBrowserApp(
             });
           })
           .catch((error: unknown) => {
-            if (submit) submit.disabled = false;
+            lockSetup(false);
             renderNotice(
               error instanceof Error
                 ? error.message
@@ -1070,9 +1066,6 @@ export function mountGoodFieldBrowserApp(
       onlineForm?.addEventListener("submit", (event) => {
         event.preventDefault();
         if (!onlineForm || disposed) return;
-        const submit = onlineForm.querySelector<HTMLButtonElement>(
-          'button[type="submit"]'
-        );
         const formData = new FormData(onlineForm);
         const selectedDisplayName = String(
           formData.get("displayName") ?? ""
@@ -1086,7 +1079,7 @@ export function mountGoodFieldBrowserApp(
           String(formData.get("deckPresetId") ?? ""),
           userDecks
         );
-        if (submit) submit.disabled = true;
+        lockSetup(true);
         renderNotice("オンラインルームを作成しています…");
         void onlineTransport.create({
           displayName: selectedDisplayName,
@@ -1104,7 +1097,7 @@ export function mountGoodFieldBrowserApp(
             passphrase.length === 0 ? undefined : passphrase
           );
         }).catch((error: unknown) => {
-          if (submit) submit.disabled = false;
+          lockSetup(false);
           renderNotice(
             error instanceof Error
               ? error.message
@@ -1265,13 +1258,10 @@ export function mountGoodFieldBrowserApp(
       form?.addEventListener("submit", (event) => {
         event.preventDefault();
         if (!form || disposed) return;
-        const submit = form.querySelector<HTMLButtonElement>(
-          'button[type="submit"]'
-        );
         const passphrase = enteredPassphrase();
         if (passphrase.length === 0) return;
         writeSaved(SAVED_PASSPHRASE_STORAGE_KEY, passphrase);
-        if (submit) submit.disabled = true;
+        lockSetup(true);
         renderNotice("合言葉を唱えています…");
         void onlineTransport.join({
           displayName,
@@ -1281,7 +1271,7 @@ export function mountGoodFieldBrowserApp(
           clearNotice();
           showOnlineLobby(admission, undefined, passphrase);
         }).catch((error: unknown) => {
-          if (submit) submit.disabled = false;
+          lockSetup(false);
           renderNotice(
             error instanceof Error
               ? error.message
@@ -1382,7 +1372,7 @@ export function mountGoodFieldBrowserApp(
         const resume =
           resumeCredential ??
           parseStoredOnlineCredential(
-            storage.getItem(ONLINE_RESUME_STORAGE_KEY)
+            readSaved(ONLINE_RESUME_STORAGE_KEY)
           );
         if (resume) {
           void resumeOnline(resume).then((resumed) => {
@@ -1525,7 +1515,7 @@ export function mountGoodFieldBrowserApp(
       return;
     }
     const storedOnline = parseStoredOnlineCredential(
-      storage.getItem(ONLINE_ADMISSION_STORAGE_KEY)
+      readSaved(ONLINE_ADMISSION_STORAGE_KEY)
     );
     if (storedOnline) {
       root.innerHTML =
@@ -1575,10 +1565,10 @@ export function mountGoodFieldBrowserApp(
             }
             return;
           } catch {
-            storage.removeItem(ONLINE_ADMISSION_STORAGE_KEY);
+            writeSaved(ONLINE_ADMISSION_STORAGE_KEY, null);
           }
         } else {
-          storage.removeItem(ONLINE_ADMISSION_STORAGE_KEY);
+          writeSaved(ONLINE_ADMISSION_STORAGE_KEY, null);
         }
         if (invitedRoomId) {
           showStart("オンラインセッションの期限が切れました。招待URLから再参加してください。");
@@ -1587,7 +1577,7 @@ export function mountGoodFieldBrowserApp(
       }
     }
     const stored = parseStoredLocalActor(
-      storage.getItem(LOCAL_ACTOR_STORAGE_KEY)
+      readSaved(LOCAL_ACTOR_STORAGE_KEY)
     );
     if (!stored) {
       showStart();

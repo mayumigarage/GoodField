@@ -54,12 +54,14 @@ function readEntries(storage: DeckStorage): unknown[] | null {
   } catch {
     return null;
   }
-  if (text === null) return [];
+  if (!text) return [];
+  // Data that is damaged as a whole is kept as one unreadable entry, so that
+  // the player is told and the next save does not wipe it.
   try {
     const value = JSON.parse(text) as unknown;
-    return Array.isArray(value) ? value : [];
+    return Array.isArray(value) ? value : [value];
   } catch {
-    return [];
+    return [text];
   }
 }
 

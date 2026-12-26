@@ -226,6 +226,8 @@ export type RealtimeEventBatch = {
   eventSeq: number;
   events: DomainEvent[];
   snapshot: GameViewState;
+  /** When the server sent this, to correct a client clock that is off. */
+  serverTime?: string;
 };
 
 export type FullSnapshotReason =
@@ -240,6 +242,8 @@ export type RealtimeFullSnapshot = {
   reason: FullSnapshotReason;
   recentEvents: DomainEvent[];
   snapshot: GameViewState;
+  /** When the server sent this, to correct a client clock that is off. */
+  serverTime?: string;
 };
 
 export type RealtimeSyncErrorCode =

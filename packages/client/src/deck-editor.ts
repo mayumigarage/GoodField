@@ -277,7 +277,13 @@ export function applyCategoryAction(
       action === "CLEAR"
         ? 0
         : action === "RESTORE"
-          ? draft.sourceWeights.get(cardDefinitionId) ?? 0
+          ? draft.sourceWeights.get(cardDefinitionId) ??
+            // A card made in this editor has no earlier weight to return to.
+            (draft.customCards.some(
+              (card) => card.cardDefinitionId === cardDefinitionId
+            )
+              ? current
+              : 0)
           : Math.min(current * 2, MAX_DECK_CARD_WEIGHT)
     );
   }
