@@ -668,24 +668,21 @@ export function mountGoodFieldBrowserApp(
         onCommand(command) {
           const commandCredential = credential;
           if (!commandCredential) return;
+          const sentFrom = battle;
           void transport.sendCommand(commandCredential, command)
             .then((response) => {
               if (response.ok) {
                 clearNotice();
-                battle?.updateView(response.snapshot);
+                sentFrom?.updateView(response.snapshot);
                 return;
               }
-              if (response.snapshot) {
-                battle?.rejectCommand(response.snapshot);
-              }
+              sentFrom?.rejectCommand(response.snapshot);
               renderNotice(response.message, "error");
             })
             .catch((error: unknown) => {
-              if (battle && credential) {
-                void transport.restoreMatch(credential)
-                  .then((view) => battle?.rejectCommand(view))
-                  .catch(() => {});
-              }
+              void transport.restoreMatch(commandCredential)
+                .then((view) => sentFrom?.rejectCommand(view))
+                .catch(() => sentFrom?.rejectCommand(null));
               renderNotice(
                 error instanceof Error
                   ? error.message
@@ -740,6 +737,7 @@ export function mountGoodFieldBrowserApp(
         onCommand(command) {
           const current = onlineCredential;
           if (!current?.matchId) return;
+          const sentFrom = battle;
           void onlineTransport.sendCommand(
             current.matchId,
             current.csrfToken,
@@ -747,14 +745,14 @@ export function mountGoodFieldBrowserApp(
           ).then((response) => {
             if (response.ok) {
               clearNotice();
-              battle?.updateView(response.snapshot);
+              sentFrom?.updateView(response.snapshot);
               return;
             }
-            if (response.snapshot) {
-              battle?.rejectCommand(response.snapshot);
-            }
+            sentFrom?.rejectCommand(response.snapshot);
             renderNotice(response.message, "error");
           }).catch((error: unknown) => {
+            // The realtime stream still brings the result if it did arrive.
+            sentFrom?.rejectCommand(null);
             renderNotice(
               error instanceof Error
                 ? error.message

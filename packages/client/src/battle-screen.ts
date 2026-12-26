@@ -3331,7 +3331,8 @@ export type BattleScreenMount = {
     message: RealtimeMatchMessage,
     nowMs?: number
   ) => void;
-  rejectCommand: (view: GameViewState) => void;
+  /** Unlocks the buttons; the view is null when the server sent none. */
+  rejectCommand: (view: GameViewState | null) => void;
   tick: (nowMs?: number) => void;
   dispose: () => void;
   getUiState: () => UiInteractionState;
@@ -3868,11 +3869,18 @@ export function mountBattleScreen(
     scheduleDeadlineTick();
   };
 
+  // A command response and the realtime stream race each other, so an older
+  // view can arrive last. Showing it would leave the buttons for a newer state
+  // on top of an older one, and none of them could be pressed.
+  const isOutdated = (nextView: GameViewState): boolean =>
+    nextView.matchId !== currentView.matchId ||
+    nextView.revision < currentView.revision;
+
   renderAndBind();
   scheduleDeadlineTick();
   return {
     updateView(nextView) {
-      if (disposed) return;
+      if (disposed || isOutdated(nextView)) return;
       currentView = nextView;
       const nextUi = synchronizeUiState(currentUi, currentView);
       if (nextUi === currentUi) {
@@ -3884,7 +3892,9 @@ export function mountBattleScreen(
     },
     applyRealtimeMessage(message, nowMs = now()) {
       if (disposed || message.type === "SYNC_ERROR") return;
-      currentView = message.snapshot;
+      if (message.matchId !== currentView.matchId) return;
+      // Its events still have to play even when its view is outdated.
+      if (!isOutdated(message.snapshot)) currentView = message.snapshot;
       if (message.type === "FULL_SNAPSHOT") {
         waitingSoundEvents = [];
         mutedSoundEventSeqThrough = Math.max(
@@ -3893,7 +3903,11 @@ export function mountBattleScreen(
         );
       }
       setPresentation(
-        applyRealtimePresentationMessage(presentation, message, nowMs)
+        applyRealtimePresentationMessage(
+          presentation,
+          { ...message, snapshot: currentView },
+          nowMs
+        )
       );
       if (message.type === "EVENT_BATCH") {
         for (const event of immediateSoundEvents(message.events)) {
@@ -3916,7 +3930,7 @@ export function mountBattleScreen(
     },
     rejectCommand(nextView) {
       if (disposed) return;
-      currentView = nextView;
+      if (nextView && !isOutdated(nextView)) currentView = nextView;
       update(releaseCommandLock(currentUi, currentView));
       scheduleDeadlineTick();
     },
