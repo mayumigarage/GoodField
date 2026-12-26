@@ -19,6 +19,7 @@ import {
   advancePresentationClock,
   applyRealtimePresentationMessage,
   createPresentationQueue,
+  isPresentationSettled,
   presentationStepsForEvent,
   tradePresentationStage
 } from "./presentation-queue.ts";
@@ -45,6 +46,8 @@ import {
   advanceUiClock,
   defenseCardStatus,
   defenseMiracleStatus,
+  effectiveInputDeadlineMs,
+  extendInputDeadline,
   INPUT_DEADLINE_TOTAL_MS,
   inputDeadlineRemainingSeconds,
   isHumanInputMode,
@@ -361,8 +364,8 @@ function renderPlayer(
         ${player.guardian ? `title="守護神: ${escapeHtml(player.guardian.guardianName)}"` : ""}
       >
         <header class="gf-player__header">
-          <span class="gf-player__seat" aria-label="席 ${player.seatIndex + 1}">
-            ${player.seatIndex + 1}
+          <span class="gf-player__seat" aria-label="手番順 ${(player.turnOrderIndex ?? player.seatIndex) + 1}">
+            ${(player.turnOrderIndex ?? player.seatIndex) + 1}
           </span>
           <h3 class="gf-player__name" data-name-size="${nameSizeTier(player.displayName)}">${escapeHtml(player.displayName)}</h3>
           ${renderGuardianChip(player, guardianIntroStyle)}
@@ -2402,7 +2405,7 @@ function renderInputStatus(
   if (remainingSeconds === null || !isHumanInputMode(ui.mode)) return "";
   const remainingMs = Math.max(
     0,
-    Date.parse(ui.inputDeadlineAt ?? "") - nowMs
+    (effectiveInputDeadlineMs(ui) ?? nowMs) - nowMs
   );
   const elapsedMs = Math.min(
     INPUT_DEADLINE_TOTAL_MS,
@@ -2884,11 +2887,12 @@ function presentationCopy(
 
 function renderGuardianSummon(
   presentation: PresentationQueueState,
-  event: Extract<DomainEvent, { type: "GUARDIAN_ASSIGNED" }>
+  event: Extract<DomainEvent, { type: "GUARDIAN_ASSIGNED" }>,
+  nowMs: number
 ): string {
   const portraitId = guardianPortraitId(event.guardian.guardianName);
   if (!portraitId) return "";
-  const delay = presentationEffectDelayStyle(presentation, Date.now());
+  const delay = presentationEffectDelayStyle(presentation, nowMs);
   return `<div
       class="gf-guardian-summon"
       data-guardian-summon="${escapeHtml(event.playerId)}"
@@ -2899,13 +2903,14 @@ function renderGuardianSummon(
 
 export function renderPresentationRegion(
   view: GameViewState,
-  presentation: PresentationQueueState | null
+  presentation: PresentationQueueState | null,
+  nowMs = Date.now()
 ): string {
   if (!presentation?.activeStep) return "";
   const summon = presentationGuardianAssigned(presentation);
   if (summon) {
     const copy = presentationCopy(view, presentation);
-    return `${renderGuardianSummon(presentation, summon)}
+    return `${renderGuardianSummon(presentation, summon, nowMs)}
     <aside
       class="gf-presentation"
       data-region="presentation"
@@ -3082,7 +3087,11 @@ export function renderBattleScreen(
           : view.targetPlayerIds;
   const guardianIntro = presentationGuardianAssigned(visiblePresentation);
   const playerMarkup = [...displayedView.players]
-    .sort((left, right) => left.seatIndex - right.seatIndex)
+    .sort(
+      (left, right) =>
+        (left.turnOrderIndex ?? left.seatIndex) -
+        (right.turnOrderIndex ?? right.seatIndex)
+    )
     .map((player) =>
       renderPlayer(
         player,
@@ -3130,7 +3139,7 @@ export function renderBattleScreen(
       class="gf-header__link"
       href="${safeHref(links.backHref, "/")}"
       ${links.exitAction ? "data-exit-battle" : ""}
-      aria-label="${links.exitAction ? "対戦から切断してロビーへ戻る" : "対戦画面から戻る"}"
+      aria-label="${links.exitAction ? "戦いをあきらめて戻る" : "対戦画面から戻る"}"
     >←</a>
     <div class="gf-header__identity">
       <span class="gf-header__mode">${modeName}</span>
@@ -3155,7 +3164,7 @@ export function renderBattleScreen(
     >▣&nbsp; 教典</a>
   </header>
 
-  ${renderPresentationRegion(view, visiblePresentation)}
+  ${renderPresentationRegion(view, visiblePresentation, nowMs)}
 
   <section
     class="gf-panel gf-players"
@@ -3281,6 +3290,8 @@ export type BattleScreenMount = {
   tick: (nowMs?: number) => void;
   dispose: () => void;
   getUiState: () => UiInteractionState;
+  isPresentationSettled: () => boolean;
+  hasPlayedEvents: () => boolean;
 };
 
 let localCommandSequence = 0;
@@ -3304,6 +3315,7 @@ export function mountBattleScreen(
     latestSnapshot: view
   };
   let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastDeadlineTickMs: number | null = null;
   let renderedDeadlineSeconds: number | null = null;
   let disposed = false;
   let exitConfirmOpen = false;
@@ -3680,7 +3692,37 @@ export function mountBattleScreen(
     if (effect) sounds.play(effect);
   };
 
+  // Events without a picture of their own only get zero-length steps, which
+  // never become active. They wait here until everything before them has played.
+  let waitingSoundEvents: DomainEvent[] = [];
+  const playReachedSilentEventSounds = (): void => {
+    const reachedSeq = presentation.activeStep?.step.eventSeq ?? Infinity;
+    const reached = waitingSoundEvents.filter(
+      ({ eventSeq }) => eventSeq < reachedSeq
+    );
+    if (reached.length === 0) return;
+    waitingSoundEvents = waitingSoundEvents.filter(
+      ({ eventSeq }) => eventSeq >= reachedSeq
+    );
+    // Several events reached at once are heard once per effect.
+    const heard = new Set<SoundEffect>();
+    for (const event of reached) {
+      const effect = soundEffectForEvent(
+        event,
+        currentView.self?.playerId ?? null,
+        presentation.recentEvents
+      );
+      playEventSound(
+        event,
+        `${event.eventSeq}`,
+        effect !== null && heard.has(effect) ? null : effect
+      );
+      if (effect !== null) heard.add(effect);
+    }
+  };
+
   const playCurrentPresentationSound = (): void => {
+    playReachedSilentEventSounds();
     const step = presentation.activeStep?.step;
     if (!step) return;
     if (
@@ -3749,6 +3791,13 @@ export function mountBattleScreen(
   };
   const tick = (nowMs = now()): void => {
     if (disposed) return;
+    const presentationBusy =
+      presentation.activeStep !== null ||
+      presentation.pendingSteps.length > 0;
+    if (presentationBusy && lastDeadlineTickMs !== null) {
+      currentUi = extendInputDeadline(currentUi, nowMs - lastDeadlineTickMs);
+    }
+    lastDeadlineTickMs = nowMs;
     const nextPresentation = advancePresentationClock(
       presentation,
       nowMs
@@ -3789,6 +3838,7 @@ export function mountBattleScreen(
       if (disposed || message.type === "SYNC_ERROR") return;
       currentView = message.snapshot;
       if (message.type === "FULL_SNAPSHOT") {
+        waitingSoundEvents = [];
         mutedSoundEventSeqThrough = Math.max(
           mutedSoundEventSeqThrough,
           message.eventSeq
@@ -3799,8 +3849,11 @@ export function mountBattleScreen(
       );
       if (message.type === "EVENT_BATCH") {
         for (const event of immediateSoundEvents(message.events)) {
-          if (presentationStepsForEvent(event).length === 0) {
+          const steps = presentationStepsForEvent(event);
+          if (steps.length === 0) {
             playEventSound(event);
+          } else if (steps.every(({ durationMs }) => durationMs === 0)) {
+            waitingSoundEvents.push(event);
           }
         }
       }
@@ -3831,6 +3884,12 @@ export function mountBattleScreen(
     },
     getUiState() {
       return currentUi;
+    },
+    isPresentationSettled() {
+      return isPresentationSettled(presentation);
+    },
+    hasPlayedEvents() {
+      return presentation.lastQueuedEventSeq > 0;
     }
   };
 }

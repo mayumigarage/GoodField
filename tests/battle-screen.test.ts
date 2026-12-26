@@ -296,7 +296,7 @@ test("online input renders the server deadline and closes at the boundary", () =
   assert.match(beforeDeadline, /data-input-deadline="2026-07-26T00:00:15.000Z"/u);
   assert.match(beforeDeadline, /data-remaining-seconds="10"/u);
   assert.match(beforeDeadline, /gf-input-status__bar/u);
-  assert.match(beforeDeadline, /--gf-deadline-elapsed: -20000ms/u);
+  assert.match(beforeDeadline, /--gf-deadline-elapsed: -40000ms/u);
   assert.doesNotMatch(beforeDeadline, /<time/u);
 
   const atDeadline = renderBattleScreen(
@@ -330,7 +330,7 @@ test("training input has no countdown and remains open beyond thirty seconds", (
     ui,
     {},
     null,
-    Date.parse("2026-07-26T00:00:30.001Z")
+    Date.parse("2026-07-26T00:01:05.001Z")
   );
 
   assert.equal(view.inputDeadlineAt, null);
@@ -482,7 +482,7 @@ test("battle screen escapes player names and rejects unsafe navigation URLs", ()
   assert.equal(html.includes("data:text"), false);
 });
 
-test("nine-player layout remains seat ordered and exposes responsive overflow", () => {
+test("nine-player layout is turn ordered and exposes responsive overflow", () => {
   const state = createMatch({
     matchId: "nine-player-screen",
     seed: "nine-player-screen-seed",
@@ -497,7 +497,15 @@ test("nine-player layout remains seat ordered and exposes responsive overflow", 
 
   assert.match(html, /data-player-count="9"/u);
   assert.equal(html.match(/data-player-id="/gu)?.length, 9);
-  assert.ok(html.indexOf("Player 1") < html.indexOf("Player 9"));
+  const listed = state.turnOrder.map((playerId) =>
+    html.indexOf(`data-player-id="${playerId}"`)
+  );
+  assert.ok(listed.every((index) => index >= 0));
+  assert.deepEqual(
+    listed,
+    [...listed].sort((left, right) => left - right),
+    "player list follows turn order"
+  );
   assert.match(BATTLE_SCREEN_STYLES, /@media \(max-width: 64rem\)/u);
   assert.match(BATTLE_SCREEN_STYLES, /@media \(max-width: 44rem\)/u);
   assert.match(BATTLE_SCREEN_STYLES, /overflow-x: auto/u);

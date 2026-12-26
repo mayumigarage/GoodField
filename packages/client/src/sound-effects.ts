@@ -164,6 +164,28 @@ export function isDefensePenalty(
   return false;
 }
 
+// What a declaration emits for each card or miracle it uses.
+const DECLARATION_PARTS = new Set<DomainEvent["type"]>([
+  "CARD_CONSUMED",
+  "MIRACLE_LEARNED",
+  "MIRACLE_CAST"
+]);
+
+// The declared action's card sound already covers the miracles it casts. A
+// defense or an automatic action has no such sound of its own.
+function isCastOfDeclaredAction(
+  event: Extract<DomainEvent, { type: "MIRACLE_CAST" }>,
+  priorEvents: readonly DomainEvent[]
+): boolean {
+  const declared = priorEvents.findLast(
+    (prior) =>
+      prior.eventSeq < event.eventSeq && !DECLARATION_PARTS.has(prior.type)
+  );
+  return (
+    declared?.type === "ACTION_DECLARED" && declared.playerId === event.playerId
+  );
+}
+
 export function soundEffectForEvent(
   event: DomainEvent,
   selfPlayerId: string | null,
@@ -175,9 +197,10 @@ export function soundEffectForEvent(
     case "TURN_OPENED":
       return event.playerId === selfPlayerId ? "clientTurn" : null;
     case "ACTION_DECLARED":
-    case "MIRACLE_CAST":
     case "CARD_GRANTED":
       return "card";
+    case "MIRACLE_CAST":
+      return isCastOfDeclaredAction(event, priorEvents) ? null : "card";
     case "MIRACLE_LEARNED":
       return "mystery";
     case "RESOURCE_CHANGED":
@@ -214,6 +237,8 @@ export function soundEffectForEvent(
     case "CONFUSION_ACTIONS_STARTED":
       return "illusionItem";
     case "ARTIFACT_REMOVED":
+      // 「神器一新」 has its own sound for the whole hand.
+      return event.reason === "HAND_REDRAW" ? null : "itemRemove";
     case "LEARNED_MIRACLE_REMOVED":
     case "DEMON_OBJECT_REMOVED":
       return "itemRemove";

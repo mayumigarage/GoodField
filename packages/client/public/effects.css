@@ -1,0 +1,90 @@
+.fx-gallery {
+  height: calc(100vh - 16px);
+  display: grid;
+  grid-template-columns: 17rem minmax(0, 1fr);
+  gap: 8px;
+}
+
+.fx-menu {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.5rem;
+  border-radius: 8px;
+  background: #eeffee;
+}
+
+.fx-menu h1 {
+  margin: 0 0 0.5rem;
+  font-size: 1.1rem;
+}
+
+.fx-menu h2 {
+  margin: 0.9rem 0 0.3rem;
+  font-size: 0.85rem;
+}
+
+.fx-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+}
+
+/* The shared sound control is drawn for a dark bar. */
+.fx-sound {
+  height: 28px;
+  padding-block: 4px;
+  border-radius: 4px;
+  background: #008f6f;
+}
+
+.fx-controls input[type="search"] {
+  width: 100%;
+}
+
+.fx-menu section button {
+  display: block;
+  width: 100%;
+  margin-bottom: 2px;
+  padding: 0.2rem 0.4rem;
+  border: 1px solid #087b97;
+  border-radius: 4px;
+  color: #063b3b;
+  background: #ffffff;
+  font-size: 0.8rem;
+  text-align: start;
+  cursor: pointer;
+}
+
+.fx-menu section button[hidden] {
+  display: none;
+}
+
+.fx-menu section button[aria-current="true"] {
+  color: #ffffff;
+  background: #008f6f;
+}
+
+.fx-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.fx-status {
+  margin: 0 0 6px;
+  font-weight: 700;
+}
+
+.fx-viewport {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.fx-stage {
+  width: 1080px;
+  min-height: 720px;
+  transform-origin: top left;
+}

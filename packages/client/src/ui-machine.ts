@@ -52,6 +52,8 @@ export type UiInteractionState = {
   awaitingCommandId: string | null;
   inputDeadlineAt: string | null;
   inputDeadlineExpired: boolean;
+  /** Time added to the deadline while presentation animations were playing. */
+  inputDeadlineShiftMs?: number;
   interactionLocked: boolean;
   selectionInvalidReason: string | null;
   revision: number;
@@ -254,10 +256,46 @@ function selectedDeclareAction(
   );
 }
 
+function isSupportiveAction(
+  view: GameViewState,
+  action: DeclareActionView
+): boolean {
+  const cardId = action.cardInstanceIds[0];
+  const miracleId = action.learnedMiracleIds[0];
+  const source = cardId
+    ? view.self?.hand.find(({ instanceId }) => instanceId === cardId)
+    : view.self?.learnedMiracles.find(
+        ({ learnedMiracleId }) => learnedMiracleId === miracleId
+      );
+  const definition = source
+    ? CARD_DEFINITIONS_BY_ID.get(source.cardDefinitionId)
+    : undefined;
+  return (
+    definition !== undefined &&
+    definition.instructions.length > 0 &&
+    definition.instructions.every(
+      (instruction) =>
+        ((instruction.kind === "BOOST_HP" || instruction.kind === "BOOST_MP") &&
+          instruction.amount > 0) ||
+        instruction.kind === "REMOVE_CALAMITIES"
+    )
+  );
+}
+
 function targetForAction(
   current: UiInteractionState,
-  action: DeclareActionView
+  action: DeclareActionView,
+  view: GameViewState
 ): string | null {
+  // Beneficial actions (healing etc.) default to the actor.
+  const selfId = view.self?.playerId;
+  if (
+    selfId &&
+    action.targetPlayerIds.includes(selfId) &&
+    isSupportiveAction(view, action)
+  ) {
+    return selfId;
+  }
   if (
     current.lastSelectedTargetId &&
     action.targetPlayerIds.includes(current.lastSelectedTargetId)
@@ -269,9 +307,10 @@ function targetForAction(
 
 function withSelectedAction(
   current: UiInteractionState,
-  action: DeclareActionView
+  action: DeclareActionView,
+  view: GameViewState
 ): UiInteractionState {
-  const targetPlayerId = targetForAction(current, action);
+  const targetPlayerId = targetForAction(current, action, view);
   const needsTargetChoice = action.targetPlayerIds.length > 1;
   return {
     ...current,
@@ -363,6 +402,10 @@ export function synchronizeUiState(
         ? null
         : current.awaitingCommandId,
     inputDeadlineAt: view.inputDeadlineAt,
+    inputDeadlineShiftMs:
+      current.inputDeadlineAt === view.inputDeadlineAt
+        ? current.inputDeadlineShiftMs ?? 0
+        : 0,
     inputDeadlineExpired: awaitingTimeoutSnapshot,
     interactionLocked: awaitingTimeoutSnapshot
       ? true
@@ -390,16 +433,44 @@ export function synchronizeUiState(
   return synchronized;
 }
 
-/** Server grants 30 seconds per human input (engine `deadlineFor`). */
-export const INPUT_DEADLINE_TOTAL_MS = 30_000;
+/** Visible thinking time per human input; the countdown pauses during attack/defense animations. */
+export const INPUT_DEADLINE_TOTAL_MS = 50_000;
+/** Max animation time the server tolerates beyond the thinking time (engine `deadlineFor`). */
+export const INPUT_DEADLINE_GRACE_MS = 15_000;
+
+export function effectiveInputDeadlineMs(
+  current: UiInteractionState
+): number | null {
+  if (current.inputDeadlineAt === null) return null;
+  const deadlineMs = Date.parse(current.inputDeadlineAt);
+  if (!Number.isFinite(deadlineMs)) return null;
+  return deadlineMs + (current.inputDeadlineShiftMs ?? 0);
+}
+
+/** Pause the countdown while animations play, bounded by the server grace. */
+export function extendInputDeadline(
+  current: UiInteractionState,
+  elapsedMs: number
+): UiInteractionState {
+  if (
+    current.inputDeadlineAt === null ||
+    current.inputDeadlineExpired ||
+    !(elapsedMs > 0)
+  ) {
+    return current;
+  }
+  const shift = current.inputDeadlineShiftMs ?? 0;
+  const next = Math.min(INPUT_DEADLINE_GRACE_MS, shift + elapsedMs);
+  return next === shift ? current : { ...current, inputDeadlineShiftMs: next };
+}
 
 export function inputDeadlineRemainingSeconds(
   current: UiInteractionState,
   nowMs: number
 ): number | null {
   if (current.inputDeadlineAt === null) return null;
-  const deadlineMs = Date.parse(current.inputDeadlineAt);
-  if (!Number.isFinite(deadlineMs) || !Number.isFinite(nowMs)) return null;
+  const deadlineMs = effectiveInputDeadlineMs(current);
+  if (deadlineMs === null || !Number.isFinite(nowMs)) return null;
   return Math.max(0, Math.ceil((deadlineMs - nowMs) / 1_000));
 }
 
@@ -508,7 +579,7 @@ export function selectActionCard(
   ) {
     return clearSelectedAction(current);
   }
-  return withSelectedAction(current, primaryAction);
+  return withSelectedAction(current, primaryAction, view);
 }
 
 export function toggleHandActionMode(
@@ -825,7 +896,7 @@ export function selectLearnedMiracle(
   ) {
     return clearSelectedAction(current);
   }
-  return withSelectedAction(current, primaryAction);
+  return withSelectedAction(current, primaryAction, view);
 }
 
 function visibleDefinition(

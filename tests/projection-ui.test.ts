@@ -162,7 +162,7 @@ test("training input remains open without a deadline after thirty seconds", () =
   assert.equal(view.matchMode, "TRAINING");
   assert.equal(ui.inputDeadlineAt, null);
   assert.equal(
-    advanceUiClock(ui, view, Date.parse("2026-07-26T00:00:30.000Z")),
+    advanceUiClock(ui, view, Date.parse("2026-07-26T00:01:05.000Z")),
     ui
   );
   assert.equal(ui.mode, "COMPOSING_ACTION");

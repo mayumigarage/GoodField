@@ -22,6 +22,8 @@ import { initialUiState } from "./ui-machine.ts";
 const LOCAL_ACTOR_STORAGE_KEY = "goodfield.local-actor.v1";
 const ONLINE_ADMISSION_STORAGE_KEY = "goodfield.online-admission.v1";
 const ONLINE_RESUME_STORAGE_KEY = "goodfield.online-resume.v1";
+const SAVED_DISPLAY_NAME_STORAGE_KEY = "goodfield.display-name.v1";
+const SAVED_PASSPHRASE_STORAGE_KEY = "goodfield.passphrase.v1";
 const BATTLE_STYLE_ID = "goodfield-battle-screen-styles";
 
 export type LocalActorCredential = {
@@ -623,8 +625,12 @@ export function mountGoodFieldBrowserApp(
       battleRoot,
       snapshot,
       initialUiState(),
-      { exitHref: "#new-match" },
+      { exitHref: "#new-match", exitAction: true },
       {
+        onExit() {
+          // Training: abandoning ends the battle outright.
+          showStart();
+        },
         onCommand(command) {
           const commandCredential = credential;
           if (!commandCredential) return;
@@ -688,21 +694,14 @@ export function mountGoodFieldBrowserApp(
       },
       {
         onExit() {
+          // Treated like a disconnect: close the socket, keep the rejoin
+          // token so the player can reconnect from the start screen.
           const current = onlineCredential;
           if (!current) return;
-          void onlineTransport.leave(current.roomId, current.csrfToken)
-            .then(() => {
-              setResumeCredential(null);
-              showStart();
-            })
-            .catch((error: unknown) => {
-              renderNotice(
-                error instanceof Error
-                  ? error.message
-                  : "切断できませんでした。",
-                "error"
-              );
-            });
+          setResumeCredential(current);
+          showStart(
+            "対戦から切断しました。名前を入力して生誕すると再接続します。"
+          );
         },
         onCommand(command) {
           const current = onlineCredential;
@@ -854,7 +853,21 @@ export function mountGoodFieldBrowserApp(
     saveCredential();
     onlineCredential = null;
     saveOnlineCredential();
-    let displayName = "Player";
+    const readSaved = (key: string): string => {
+      try {
+        return storage.getItem(key) ?? "";
+      } catch {
+        return "";
+      }
+    };
+    const writeSaved = (key: string, value: string): void => {
+      try {
+        storage.setItem(key, value);
+      } catch {
+        // 保存できなくても動作は継続する
+      }
+    };
+    let displayName = readSaved(SAVED_DISPLAY_NAME_STORAGE_KEY) || "Player";
 
     const renderFrame = (
       screenTitle: string,
@@ -1144,6 +1157,7 @@ export function mountGoodFieldBrowserApp(
         );
         const passphrase = enteredPassphrase();
         if (passphrase.length === 0) return;
+        writeSaved(SAVED_PASSPHRASE_STORAGE_KEY, passphrase);
         if (submit) submit.disabled = true;
         renderNotice("合言葉を唱えています…");
         void onlineTransport.join({
@@ -1200,7 +1214,7 @@ export function mountGoodFieldBrowserApp(
       );
       root.querySelector("[data-mode-online]")?.addEventListener(
         "click",
-        () => renderHiddenBrawl()
+        () => renderHiddenBrawl(readSaved(SAVED_PASSPHRASE_STORAGE_KEY))
       );
       root.querySelector("[data-mode-duel]")?.addEventListener(
         "click",
@@ -1251,6 +1265,7 @@ export function mountGoodFieldBrowserApp(
         ).trim();
         if (nextName.length === 0) return;
         displayName = nextName;
+        writeSaved(SAVED_DISPLAY_NAME_STORAGE_KEY, nextName);
         const resume =
           resumeCredential ??
           parseStoredOnlineCredential(

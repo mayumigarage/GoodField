@@ -75,6 +75,8 @@ export type PlayerPublicView = Pick<
   | "guardian"
 > & {
   seatIndex: number;
+  /** 0-based position in the match turn order (absent in legacy views). */
+  turnOrderIndex?: number;
   controller: PlayerState["controller"];
   connectionState: "CONNECTED" | "DISCONNECTED";
   handCount: number;

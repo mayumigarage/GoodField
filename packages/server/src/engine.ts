@@ -139,6 +139,14 @@ function assertIsoDate(value: string): string {
   return value;
 }
 
+/** Thinking time per human input. */
+const INPUT_THINK_MS = 50_000;
+/**
+ * Extra time the server tolerates so the client can start the visible
+ * countdown after attack/defense animations finish (see client ui-machine).
+ */
+const INPUT_ANIMATION_GRACE_MS = 15_000;
+
 function deadlineFor(
   state: MatchState,
   playerId: string,
@@ -150,7 +158,7 @@ function deadlineFor(
   ) {
     return null;
   }
-  return new Date(Date.parse(occurredAt) + 30_000).toISOString();
+  return new Date(Date.parse(occurredAt) + INPUT_THINK_MS + INPUT_ANIMATION_GRACE_MS).toISOString();
 }
 
 function eventWithMetadata(

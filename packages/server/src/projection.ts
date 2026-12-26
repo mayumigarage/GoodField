@@ -39,12 +39,16 @@ function isEnemy(actor: PlayerState, target: PlayerState): boolean {
   return actor.teamId === null || target.teamId === null || actor.teamId !== target.teamId;
 }
 
-function publicPlayer(player: PlayerState): PlayerPublicView {
+function publicPlayer(
+  player: PlayerState,
+  turnOrderIndex: number
+): PlayerPublicView {
   return {
     playerId: player.playerId,
     displayName: player.displayName,
     teamId: player.teamId,
     seatIndex: player.seat,
+    ...(turnOrderIndex >= 0 ? { turnOrderIndex } : {}),
     controller: player.controller,
     connectionState: player.disconnected ? "DISCONNECTED" : "CONNECTED",
     hp: player.hp,
@@ -636,7 +640,7 @@ export function projectGameView(
     pendingTrade: pendingTradeView(state),
     players: Object.values(state.players)
       .sort((left, right) => left.seat - right.seat)
-      .map(publicPlayer),
+      .map((player) => publicPlayer(player, state.turnOrder.indexOf(player.playerId))),
     self: viewerPlayerId ? privateSelf(state, viewerPlayerId) : null,
     result: state.result ? structuredClone(state.result) : null,
     inputDeadlineAt: state.inputDeadlineAt
