@@ -4,7 +4,10 @@ import type {
   ServerResponse
 } from "node:http";
 
-import { resolveDeckSelection } from "../../shared/src/deck-preset.ts";
+import {
+  deckSelectionFor,
+  resolveDeckSelection
+} from "../../shared/src/deck-preset.ts";
 import type {
   DeckPreset,
   DeckSelection
@@ -210,7 +213,7 @@ function requireDeck(value: unknown): DeckPreset {
 
 function parseDeckSelection(value: unknown): DeckSelection | undefined {
   if (value === undefined) return undefined;
-  return { kind: "OFFICIAL", presetId: requireDeck(value).presetId };
+  return deckSelectionFor(requireDeck(value));
 }
 
 function validateParticipants(

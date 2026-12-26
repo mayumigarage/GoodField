@@ -3,9 +3,9 @@ import test from "node:test";
 
 import {
   createLocalMatchTransport,
-  renderDeckPicker,
-  selectableDeck
+  renderDeckPicker
 } from "../packages/client/src/browser-app.ts";
+import { selectableDeck } from "../packages/client/src/deck-view.ts";
 import { GameCommandApi } from "../packages/server/src/command-api.ts";
 import { createMatch } from "../packages/server/src/engine.ts";
 import { RealtimeMatchHub } from "../packages/server/src/realtime.ts";

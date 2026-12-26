@@ -14,8 +14,15 @@ export const MAX_DECK_CARD_WEIGHT = 100;
 
 const MAX_CARD_POOL_VERSION_LENGTH = 64;
 const PRESET_ID_PATTERN = /^[a-z0-9-]{1,40}$/u;
-/** Control characters, plus lone surrogates that cannot be stored as UTF-8. */
-const FORBIDDEN_TEXT_PATTERN = /[\p{Cc}\p{Cs}]/u;
+/**
+ * Control characters, lone surrogates that cannot be stored as UTF-8,
+ * bidirectional controls that can disguise text, and line separators.
+ */
+const FORBIDDEN_TEXT_PATTERN =
+  /[\p{Cc}\p{Cs}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/u;
+/** Anything but spaces, zero-width characters and the blank braille pattern. */
+const VISIBLE_CHARACTER_PATTERN =
+  /[^\p{White_Space}\p{Default_Ignorable_Code_Point}\p{Cf}\u2800]/u;
 const PRESET_KEYS = [
   "schemaVersion",
   "presetId",
@@ -43,6 +50,30 @@ export type DeckPreset = {
 export type DeckPresetValidation =
   | { ok: true; preset: DeckPreset }
   | { ok: false; errors: string[] };
+
+export type DeckPresetIssueCode =
+  | "NOT_OBJECT"
+  | "UNKNOWN_FIELDS"
+  | "SCHEMA_VERSION"
+  | "PRESET_ID"
+  | "NAME"
+  | "DESCRIPTION"
+  | "CARD_POOL_VERSION"
+  | "CARDS_NOT_ARRAY"
+  | "CARD_COUNT"
+  | "NO_STANDALONE_WEAPON"
+  | "ENTRY_NOT_OBJECT"
+  | "ENTRY_UNKNOWN_FIELDS"
+  | "ENTRY_CARD"
+  | "ENTRY_DUPLICATED"
+  | "ENTRY_WEIGHT";
+
+/** One broken rule. `index` is the position in `cards` for ENTRY_ codes. */
+export type DeckPresetIssue = {
+  code: DeckPresetIssueCode;
+  message: string;
+  index?: number;
+};
 
 const GRANTABLE_CARDS_BY_ID: ReadonlyMap<string, CardDefinition> = new Map(
   NORMAL_GRANT_POOL.map(({ key, value }) => [key, value])
@@ -155,27 +186,38 @@ function hasLengthBetween(
   return length >= minimum && length <= maximum;
 }
 
-function validateCards(value: unknown, errors: string[]): DeckCardEntry[] {
+function validateCards(
+  value: unknown,
+  issues: DeckPresetIssue[]
+): DeckCardEntry[] {
   if (!Array.isArray(value)) {
-    errors.push("cards must be an array");
+    issues.push({
+      code: "CARDS_NOT_ARRAY",
+      message: "cards must be an array"
+    });
     return [];
   }
   if (value.length < 1 || value.length > GRANTABLE_CARDS_BY_ID.size) {
-    errors.push(`cards must have 1 to ${GRANTABLE_CARDS_BY_ID.size} entries`);
+    issues.push({
+      code: "CARD_COUNT",
+      message: `cards must have 1 to ${GRANTABLE_CARDS_BY_ID.size} entries`
+    });
     return [];
   }
   const cards: DeckCardEntry[] = [];
   const seenIds = new Set<string>();
   let hasStandaloneWeapon = false;
   for (let index = 0; index < value.length; index += 1) {
-    const path = `cards[${index}]`;
+    const report = (code: DeckPresetIssueCode, problem: string): void => {
+      issues.push({ code, message: `cards[${index}]${problem}`, index });
+    };
     const entry: unknown = value[index];
     if (!isRecord(entry)) {
-      errors.push(`${path} must be an object`);
+      report("ENTRY_NOT_OBJECT", " must be an object");
       continue;
     }
     if (hasUnknownKeys(entry, CARD_ENTRY_KEYS)) {
-      errors.push(`${path} has unknown fields`);
+      report("ENTRY_UNKNOWN_FIELDS", " has unknown fields");
     }
     const cardDefinitionId = ownValue(entry, "cardDefinitionId");
     const weight = ownValue(entry, "weight");
@@ -184,9 +226,9 @@ function validateCards(value: unknown, errors: string[]): DeckCardEntry[] {
         ? GRANTABLE_CARDS_BY_ID.get(cardDefinitionId)
         : undefined;
     if (!definition) {
-      errors.push(`${path}.cardDefinitionId is not a grantable card`);
+      report("ENTRY_CARD", ".cardDefinitionId is not a grantable card");
     } else if (seenIds.has(definition.cardDefinitionId)) {
-      errors.push(`${path}.cardDefinitionId is duplicated`);
+      report("ENTRY_DUPLICATED", ".cardDefinitionId is duplicated");
     } else {
       seenIds.add(definition.cardDefinitionId);
       if (definition.category === "WEAPON" && attackStandsAlone(definition)) {
@@ -199,33 +241,44 @@ function validateCards(value: unknown, errors: string[]): DeckCardEntry[] {
       weight < 1 ||
       weight > MAX_DECK_CARD_WEIGHT
     ) {
-      errors.push(
-        `${path}.weight must be an integer from 1 to ${MAX_DECK_CARD_WEIGHT}`
+      report(
+        "ENTRY_WEIGHT",
+        `.weight must be an integer from 1 to ${MAX_DECK_CARD_WEIGHT}`
       );
     } else if (definition) {
       cards.push({ cardDefinitionId: definition.cardDefinitionId, weight });
     }
   }
   if (!hasStandaloneWeapon) {
-    errors.push("cards must include a weapon that can attack alone");
+    issues.push({
+      code: "NO_STANDALONE_WEAPON",
+      message: "cards must include a weapon that can attack alone"
+    });
   }
   return cards;
 }
 
-/**
- * Validates untrusted input and returns a fresh copy whose cards are sorted by
- * ID, so equal decks have equal contents regardless of the submitted order.
- */
-export function validateDeckPreset(value: unknown): DeckPresetValidation {
+function checkDeckPreset(
+  value: unknown
+):
+  | { ok: true; preset: DeckPreset }
+  | { ok: false; issues: DeckPresetIssue[] } {
+  const issues: DeckPresetIssue[] = [];
+  const report = (code: DeckPresetIssueCode, message: string): void => {
+    issues.push({ code, message });
+  };
   if (!isRecord(value)) {
-    return { ok: false, errors: ["deck preset must be an object"] };
+    report("NOT_OBJECT", "deck preset must be an object");
+    return { ok: false, issues };
   }
-  const errors: string[] = [];
   if (hasUnknownKeys(value, PRESET_KEYS)) {
-    errors.push("deck preset has unknown fields");
+    report("UNKNOWN_FIELDS", "deck preset has unknown fields");
   }
   if (ownValue(value, "schemaVersion") !== DECK_PRESET_SCHEMA_VERSION) {
-    errors.push(`schemaVersion must be ${DECK_PRESET_SCHEMA_VERSION}`);
+    report(
+      "SCHEMA_VERSION",
+      `schemaVersion must be ${DECK_PRESET_SCHEMA_VERSION}`
+    );
   }
   const presetId = ownValue(value, "presetId");
   if (
@@ -233,7 +286,8 @@ export function validateDeckPreset(value: unknown): DeckPresetValidation {
     !PRESET_ID_PATTERN.test(presetId) ||
     !(presetId.startsWith("official-") || presetId.startsWith("user-"))
   ) {
-    errors.push(
+    report(
+      "PRESET_ID",
       "presetId must be 1 to 40 characters of a-z, 0-9 or - and start with official- or user-"
     );
   }
@@ -242,10 +296,12 @@ export function validateDeckPreset(value: unknown): DeckPresetValidation {
     typeof name !== "string" ||
     !hasLengthBetween(name, 1, MAX_DECK_NAME_LENGTH) ||
     name.trim() !== name ||
-    FORBIDDEN_TEXT_PATTERN.test(name)
+    FORBIDDEN_TEXT_PATTERN.test(name) ||
+    !VISIBLE_CHARACTER_PATTERN.test(name)
   ) {
-    errors.push(
-      `name must be 1 to ${MAX_DECK_NAME_LENGTH} characters without surrounding spaces or control characters`
+    report(
+      "NAME",
+      `name must be 1 to ${MAX_DECK_NAME_LENGTH} characters with something visible and without surrounding spaces, control or bidirectional characters`
     );
   }
   const description = ownValue(value, "description");
@@ -254,8 +310,9 @@ export function validateDeckPreset(value: unknown): DeckPresetValidation {
     !hasLengthBetween(description, 0, MAX_DECK_DESCRIPTION_LENGTH) ||
     FORBIDDEN_TEXT_PATTERN.test(description)
   ) {
-    errors.push(
-      `description must be at most ${MAX_DECK_DESCRIPTION_LENGTH} characters without control characters`
+    report(
+      "DESCRIPTION",
+      `description must be at most ${MAX_DECK_DESCRIPTION_LENGTH} characters without control or bidirectional characters`
     );
   }
   const cardPoolVersion = ownValue(value, "cardPoolVersion");
@@ -264,12 +321,13 @@ export function validateDeckPreset(value: unknown): DeckPresetValidation {
     !hasLengthBetween(cardPoolVersion, 1, MAX_CARD_POOL_VERSION_LENGTH) ||
     FORBIDDEN_TEXT_PATTERN.test(cardPoolVersion)
   ) {
-    errors.push(
-      `cardPoolVersion must be 1 to ${MAX_CARD_POOL_VERSION_LENGTH} characters without control characters`
+    report(
+      "CARD_POOL_VERSION",
+      `cardPoolVersion must be 1 to ${MAX_CARD_POOL_VERSION_LENGTH} characters without control or bidirectional characters`
     );
   }
-  const cards = validateCards(ownValue(value, "cards"), errors);
-  if (errors.length > 0) return { ok: false, errors };
+  const cards = validateCards(ownValue(value, "cards"), issues);
+  if (issues.length > 0) return { ok: false, issues };
   return {
     ok: true,
     preset: {
@@ -284,23 +342,70 @@ export function validateDeckPreset(value: unknown): DeckPresetValidation {
 }
 
 /**
- * How a match creator names a deck. Official decks are chosen by ID only, so
- * submitted contents can never pose as an official deck.
+ * Validates untrusted input and returns a fresh copy whose cards are sorted by
+ * ID, so equal decks have equal contents regardless of the submitted order.
  */
-export type DeckSelection = { kind: "OFFICIAL"; presetId: string };
+export function validateDeckPreset(value: unknown): DeckPresetValidation {
+  const checked = checkDeckPreset(value);
+  return checked.ok
+    ? checked
+    : { ok: false, errors: checked.issues.map(({ message }) => message) };
+}
+
+/** The broken rules as codes, for user interfaces with their own wording. */
+export function deckPresetIssues(value: unknown): DeckPresetIssue[] {
+  const checked = checkDeckPreset(value);
+  return checked.ok ? [] : checked.issues;
+}
+
+/**
+ * How a match creator names a deck. Official decks are chosen by ID only and
+ * user decks carry their contents under a `user-` ID, so submitted contents
+ * can never pose as an official deck.
+ */
+export type DeckSelection =
+  | { kind: "OFFICIAL"; presetId: string }
+  | { kind: "CUSTOM"; preset: DeckPreset };
 
 const OFFICIAL_SELECTION_KEYS = ["kind", "presetId"] as const;
+const CUSTOM_SELECTION_KEYS = ["kind", "preset"] as const;
+
+export function isUserDeckId(presetId: string): boolean {
+  return presetId.startsWith("user-");
+}
+
+/** The selection that names this deck in a request. */
+export function deckSelectionFor(preset: DeckPreset): DeckSelection {
+  return isUserDeckId(preset.presetId)
+    ? { kind: "CUSTOM", preset }
+    : { kind: "OFFICIAL", presetId: preset.presetId };
+}
 
 /** Validates an untrusted selection and returns the deck it names. */
 export function resolveDeckSelection(value: unknown): DeckPresetValidation {
   if (!isRecord(value)) {
     return { ok: false, errors: ["deck must be an object"] };
   }
-  if (ownValue(value, "kind") !== "OFFICIAL") {
+  const kind = ownValue(value, "kind");
+  if (kind !== "OFFICIAL" && kind !== "CUSTOM") {
     return { ok: false, errors: ["deck kind is not supported"] };
   }
-  if (hasUnknownKeys(value, OFFICIAL_SELECTION_KEYS)) {
+  if (
+    hasUnknownKeys(
+      value,
+      kind === "OFFICIAL" ? OFFICIAL_SELECTION_KEYS : CUSTOM_SELECTION_KEYS
+    )
+  ) {
     return { ok: false, errors: ["deck has unknown fields"] };
+  }
+  if (kind === "CUSTOM") {
+    const validation = validateDeckPreset(ownValue(value, "preset"));
+    return validation.ok && !isUserDeckId(validation.preset.presetId)
+      ? {
+          ok: false,
+          errors: ["presetId of a submitted deck must start with user-"]
+        }
+      : validation;
   }
   const presetId = ownValue(value, "presetId");
   const preset =

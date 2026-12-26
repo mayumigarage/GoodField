@@ -10,6 +10,7 @@ import type {
 } from "node:http";
 
 import {
+  deckSelectionFor,
   resolveDeckSelection,
   STANDARD_DECK_PRESET,
   validateDeckPreset
@@ -248,6 +249,7 @@ export type OnlineRoomErrorCode =
   | "PARTICIPANT_NOT_FOUND"
   | "HOST_REQUIRED"
   | "ROOM_NOT_READY"
+  | "DECK_CHANGED"
   | "SEAT_OCCUPIED"
   | "SPECTATING_DISABLED"
   | "IDEMPOTENCY_CONFLICT"
@@ -492,7 +494,7 @@ export function parseCreateOnlineRoomRequest(
   const deck: DeckSelection | undefined =
     value.deck === undefined
       ? undefined
-      : { kind: "OFFICIAL", presetId: requireRoomDeck(value.deck).presetId };
+      : deckSelectionFor(requireRoomDeck(value.deck));
   const requestId = optionalRequestId(value.requestId);
   const passphrase =
     value.passphrase === undefined
@@ -934,11 +936,25 @@ export class OnlineRoomService {
     return this.#view(room);
   }
 
-  setReady(session: OnlineSession, ready: boolean): OnlineRoomView {
+  /**
+   * `deckContentKey` is the deck the player was looking at. Becoming ready is
+   * refused when the host has changed the deck since.
+   */
+  setReady(
+    session: OnlineSession,
+    ready: boolean,
+    deckContentKey?: string
+  ): OnlineRoomView {
     if (typeof ready !== "boolean") {
       throw new OnlineRoomError(
         "INVALID_REQUEST",
         "ready must be boolean"
+      );
+    }
+    if (deckContentKey !== undefined && typeof deckContentKey !== "string") {
+      throw new OnlineRoomError(
+        "INVALID_REQUEST",
+        "deckContentKey must be a string"
       );
     }
     const { room, participant } = this.#requireParticipant(session);
@@ -949,6 +965,17 @@ export class OnlineRoomService {
         "PARTICIPANT_NOT_FOUND",
         "Participant seat was not found",
         404
+      );
+    }
+    if (
+      ready &&
+      deckContentKey !== undefined &&
+      deckContentKey !== room.deckContentKey
+    ) {
+      throw new OnlineRoomError(
+        "DECK_CHANGED",
+        "The room deck has changed",
+        409
       );
     }
     seat.ready = ready;
@@ -1902,7 +1929,10 @@ export class OnlineRoomService {
     input: unknown,
     operation: () => T
   ): T {
-    const fingerprint = canonical(input);
+    // Only the digest is kept: an input can hold a whole submitted deck.
+    const fingerprint = createHash("sha256")
+      .update(canonical(input), "utf8")
+      .digest("base64url");
     const existing = this.#idempotency.get(key);
     if (existing) {
       if (existing.expiresAtMs <= requireTimestamp(this.#clock())) {
@@ -2302,13 +2332,17 @@ export function createOnlineRoomHttpHandler(
       }
       if (request.method === "POST" && route.action === "ready") {
         const body = await readJsonBody(request, maxRequestBodyBytes);
-        if (!isRecord(body) || !hasOnlyKeys(body, ["ready"])) {
+        if (!isRecord(body) || !hasOnlyKeys(body, ["ready", "deckContentKey"])) {
           throw new OnlineRoomError(
             "INVALID_REQUEST",
             "Ready request is invalid"
           );
         }
-        const room = service.setReady(session, body.ready as boolean);
+        const room = service.setReady(
+          session,
+          body.ready as boolean,
+          body.deckContentKey as string | undefined
+        );
         commit();
         writeJson(response, 200, {
           ok: true,

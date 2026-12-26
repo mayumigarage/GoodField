@@ -1,8 +1,4 @@
-import {
-  OFFICIAL_DECK_PRESETS,
-  officialDeckPreset,
-  STANDARD_DECK_PRESET
-} from "../../shared/src/deck-preset.ts";
+import { deckSelectionFor } from "../../shared/src/deck-preset.ts";
 import type {
   DeckPreset,
   DeckSelection
@@ -18,6 +14,14 @@ import {
   mountBattleScreen,
   type BattleScreenMount
 } from "./battle-screen.ts";
+import { mountDeckManager } from "./deck-editor.ts";
+import type { DeckManager } from "./deck-editor.ts";
+import { loadUserDecks } from "./deck-store.ts";
+import {
+  escapeHtml,
+  renderDeckOptions,
+  selectableDeck
+} from "./deck-view.ts";
 import {
   createOnlineRoomTransport,
   mountOnlineLobby,
@@ -280,39 +284,24 @@ export function websocketUrl(location: Location): string {
   return `${protocol}//${location.host}/realtime`;
 }
 
-function escapeHtml(value: string): string {
-  return value.replace(
-    /[&<>"']/gu,
-    (character) =>
-      ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#39;"
-      })[character] ?? character
-  );
-}
-
-/** The official deck with this ID, or the standard deck for unknown IDs. */
-export function selectableDeck(presetId: string): DeckPreset {
-  return officialDeckPreset(presetId) ?? STANDARD_DECK_PRESET;
-}
-
-export function renderDeckPicker(selectedPresetId: string): string {
-  const selected = selectableDeck(selectedPresetId);
+export function renderDeckPicker(
+  selectedPresetId: string,
+  userDecks: readonly DeckPreset[] = []
+): string {
+  const selected = selectableDeck(selectedPresetId, userDecks);
   return `
     <div class="gf-deck-picker">
-      <label>
-        <span>デッキ</span>
-        <select name="deckPresetId" data-deck-select>
-          ${OFFICIAL_DECK_PRESETS.map((preset) =>
-            `<option value="${escapeHtml(preset.presetId)}"${
-              preset.presetId === selected.presetId ? " selected" : ""
-            }>${escapeHtml(preset.name)}</option>`
-          ).join("")}
-        </select>
-      </label>
+      <div class="gf-deck-picker__row">
+        <label>
+          <span>デッキ</span>
+          <select name="deckPresetId" data-deck-select>${
+            renderDeckOptions(selected.presetId, userDecks)
+          }</select>
+        </label>
+        <button type="button" class="gf-deck-link" data-open-decks>
+          マイデッキ
+        </button>
+      </div>
       <p data-deck-description aria-live="polite">${
         escapeHtml(selected.description)
       }</p>
@@ -377,6 +366,7 @@ export function mountGoodFieldBrowserApp(
   const clearReconnectTimer = options.clearReconnectTimer ?? clearTimeout;
   let battle: BattleScreenMount | null = null;
   let lobby: OnlineLobbyMount | null = null;
+  let deckManager: DeckManager | null = null;
   let socket: WebSocket | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let reconnectAttempt = 0;
@@ -439,6 +429,8 @@ export function mountGoodFieldBrowserApp(
     stopConnection();
     lobby?.dispose();
     lobby = null;
+    deckManager?.dispose();
+    deckManager = null;
     battle?.dispose();
     battle = null;
   };
@@ -820,6 +812,7 @@ export function mountGoodFieldBrowserApp(
         : { inviteUrl: admission.inviteUrl }),
       ...(passphrase === undefined ? {} : { passphrase }),
       transport: onlineTransport,
+      userDecks: () => loadUserDecks(storage).decks,
       onStarted(snapshot, matchId) {
         const current = onlineCredential;
         if (!current) return;
@@ -978,7 +971,27 @@ export function mountGoodFieldBrowserApp(
       });
     };
 
-    const bindLocalForm = (): void => {
+    /** Shows マイデッキ and returns to the setup screen that opened it. */
+    const renderDecks = (onExit: () => void): void => {
+      clearNotice();
+      renderFrame(
+        "マイデッキ",
+        '<div class="gf-deck-screen" aria-live="off" data-deck-screen></div>',
+        () => deckManager?.back()
+      );
+      const screen = root.querySelector<HTMLElement>("[data-deck-screen]");
+      if (!screen) return;
+      deckManager = mountDeckManager(screen, {
+        storage,
+        onExit() {
+          deckManager?.dispose();
+          deckManager = null;
+          onExit();
+        }
+      });
+    };
+
+    const bindLocalForm = (userDecks: readonly DeckPreset[]): void => {
       const form = root.querySelector<HTMLFormElement>(
         "[data-local-match-form]"
       );
@@ -994,14 +1007,16 @@ export function mountGoodFieldBrowserApp(
         ).trim();
         const cpuCount = Number(formData.get("cpuCount"));
         const deck = selectableDeck(
-          String(formData.get("deckPresetId") ?? "")
+          String(formData.get("deckPresetId") ?? ""),
+          userDecks
         );
         if (submit) submit.disabled = true;
         renderNotice("試合を準備しています…");
-        void transport.createMatch(selectedDisplayName, cpuCount, {
-          kind: "OFFICIAL",
-          presetId: deck.presetId
-        })
+        void transport.createMatch(
+          selectedDisplayName,
+          cpuCount,
+          deckSelectionFor(deck)
+        )
           .then((created) => {
             showBattle(created.snapshot, {
               matchId: created.matchId,
@@ -1022,7 +1037,10 @@ export function mountGoodFieldBrowserApp(
       });
     };
 
-    const bindDeckPicker = (): void => {
+    const bindDeckPicker = (
+      userDecks: readonly DeckPreset[],
+      returnToSetup: () => void
+    ): void => {
       const select = root.querySelector<HTMLSelectElement>(
         "[data-deck-select]"
       );
@@ -1030,13 +1048,17 @@ export function mountGoodFieldBrowserApp(
         "[data-deck-description]"
       );
       select?.addEventListener("change", () => {
-        const deck = selectableDeck(select.value);
+        const deck = selectableDeck(select.value, userDecks);
         if (description) description.textContent = deck.description;
         writeSaved(SAVED_DECK_STORAGE_KEY, deck.presetId);
       });
+      root.querySelector("[data-open-decks]")?.addEventListener(
+        "click",
+        () => renderDecks(returnToSetup)
+      );
     };
 
-    const bindOnlineForm = (): void => {
+    const bindOnlineForm = (userDecks: readonly DeckPreset[]): void => {
       const onlineForm = root.querySelector<HTMLFormElement>(
         "[data-online-room-form]"
       );
@@ -1056,7 +1078,8 @@ export function mountGoodFieldBrowserApp(
         const seatCount = Number(formData.get("seatCount"));
         const cpuCount = Number(formData.get("cpuCount"));
         const deck = selectableDeck(
-          String(formData.get("deckPresetId") ?? "")
+          String(formData.get("deckPresetId") ?? ""),
+          userDecks
         );
         if (submit) submit.disabled = true;
         renderNotice("オンラインルームを作成しています…");
@@ -1066,7 +1089,7 @@ export function mountGoodFieldBrowserApp(
           seatCount,
           cpuCount,
           allowSpectators: formData.get("allowSpectators") === "on",
-          deck: { kind: "OFFICIAL", presetId: deck.presetId },
+          deck: deckSelectionFor(deck),
           requestId: `browser-${globalThis.crypto.randomUUID()}`
         }).then((admission) => {
           clearNotice();
@@ -1088,6 +1111,7 @@ export function mountGoodFieldBrowserApp(
     };
 
     const renderTraining = (): void => {
+      const userDecks = loadUserDecks(storage).decks;
       renderFrame(
         "修行",
         `
@@ -1108,7 +1132,10 @@ export function mountGoodFieldBrowserApp(
                   }).join("")}
                 </select>
               </label>
-              ${renderDeckPicker(readSaved(SAVED_DECK_STORAGE_KEY))}
+              ${renderDeckPicker(
+                readSaved(SAVED_DECK_STORAGE_KEY),
+                userDecks
+              )}
               <div class="gf-end-time">
                 <span>終末の時</span>
                 <strong>G.F.75</strong>
@@ -1121,14 +1148,15 @@ export function mountGoodFieldBrowserApp(
         `,
         renderModes
       );
-      bindDeckPicker();
-      bindLocalForm();
+      bindDeckPicker(userDecks, renderTraining);
+      bindLocalForm(userDecks);
     };
 
     const renderOnline = (
       duel: boolean,
       passphrase?: string
     ): void => {
+      const userDecks = loadUserDecks(storage).decks;
       const seatOptions = duel
         ? '<option value="2">2 人</option>'
         : Array.from({ length: 8 }, (_, index) => {
@@ -1170,7 +1198,10 @@ export function mountGoodFieldBrowserApp(
                   <input type="checkbox" name="allowSpectators">
                   <span>観戦者を許可する</span>
                 </label>
-                ${renderDeckPicker(readSaved(SAVED_DECK_STORAGE_KEY))}
+                ${renderDeckPicker(
+                readSaved(SAVED_DECK_STORAGE_KEY),
+                userDecks
+              )}
               </div>
               <button type="submit" class="gf-setup-submit">
                 部屋を作る
@@ -1183,8 +1214,8 @@ export function mountGoodFieldBrowserApp(
         `,
         renderModes
       );
-      bindDeckPicker();
-      bindOnlineForm();
+      bindDeckPicker(userDecks, () => renderOnline(duel, passphrase));
+      bindOnlineForm(userDecks);
     };
 
     const renderHiddenBrawl = (initialPassphrase = ""): void => {
@@ -1203,6 +1234,9 @@ export function mountGoodFieldBrowserApp(
               <button type="submit" class="gf-setup-submit">
                 唱える
               </button>
+              <button type="button" class="gf-deck-link" data-open-decks>
+                マイデッキ
+              </button>
               <a class="gf-terms-link" href="/online.html">
                 オンライン版の利用条件
               </a>
@@ -1210,6 +1244,10 @@ export function mountGoodFieldBrowserApp(
           </section>
         `,
         renderModes
+      );
+      root.querySelector("[data-open-decks]")?.addEventListener(
+        "click",
+        () => renderDecks(() => renderHiddenBrawl(enteredPassphrase()))
       );
       const form = root.querySelector<HTMLFormElement>(
         "[data-passphrase-form]"

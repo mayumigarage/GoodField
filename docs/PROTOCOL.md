@@ -122,14 +122,20 @@ type RealtimeFullSnapshot = {
 修行(CPU戦)の試合は `POST /api/matches` で作成する。デッキは `deck` で指定する。
 
 ```ts
-type DeckSelection = { kind: "OFFICIAL"; presetId: string };
+type DeckSelection =
+  | { kind: "OFFICIAL"; presetId: string }
+  | { kind: "CUSTOM"; preset: DeckPreset };
 ```
 
 - `deck`は省略でき、省略時は`official-standard`とする。
 - 公式デッキは`official-standard`、`official-weapons`、`official-miracles`のIDだけを
   送る。カード内容は受け付けない。
+- 自作デッキは内容全体を`preset`で送る。形式と規則は`CARD_SCHEMA.md`の3～4章に従う。
+  `presetId`は`user-`で始まるものだけを受け付け、公式デッキを名乗る内容は拒否する。
 - 未知の`kind`、未知のID、未定義の項目は`INVALID_REQUEST`(HTTP 400)とし、
   試合を作成しない。
+- 要求の本文は他と同じく16KBまでとする。最大のデッキ(全237件、重み100、名前などを
+  すべて`\u`形式で送った場合)でも、ルーム作成で約14.8KBに収まる。
 
 ### オンラインルームのデッキ
 
@@ -137,6 +143,7 @@ type DeckSelection = { kind: "OFFICIAL"; presetId: string };
 |---|---|---|
 | `POST /api/rooms` | なし | `deck?: DeckSelection`。省略時は`official-standard` |
 | `POST /api/rooms/{roomId}/deck` | ホスト、受付中(`OPEN`)だけ | 本文は`{ deck: DeckSelection }`。更新後の`room`を返す |
+| `POST /api/rooms/{roomId}/ready` | 参加者、受付中(`OPEN`)だけ | 本文は`{ ready: boolean; deckContentKey?: string }` |
 | `GET /api/rooms/{roomId}/deck` | ルームの参加者と観戦者 | カード一覧を含む`deck`を返す |
 
 ```ts
@@ -158,6 +165,12 @@ type OnlineRoomDeckDetails = OnlineRoomDeckSummary & {
   計算した値で、手元の値と違うときだけ一覧を取り直す。
 - 不正な`deck`は`INVALID_REQUEST`とし、ルームの作成や変更を行わない。
   ホスト以外の変更は`HOST_REQUIRED`、開始後の変更は`ROOM_STARTED`とする。
+- 準備完了では、画面に表示しているデッキの`contentKey`を`deckContentKey`で送る。
+  `ready`が`true`で、値がルームの現在のデッキと違うときは`DECK_CHANGED`(HTTP 409)とし、
+  準備状態を変えない。見ていないデッキに同意することを防ぐためで、省略時は確認しない。
+- ルームは作成時や変更時に受け取った内容のコピーを使う。ホストが手元のデッキを
+  編集しても、もう一度選んで送るまでルームのデッキは変わらない。
+- `requestId`の再送判定には要求のハッシュ値だけを保存し、デッキの内容は残さない。
 - `POST /api/rooms/join`が合言葉のルームを新しく作る場合は`official-standard`で始まる。
 - 招待制のルームでデッキが別の内容に変わると、ホスト以外の人間の`ready`を`false`に戻す。
   合言葉のルームには準備完了がないため、何もしない。

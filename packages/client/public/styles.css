@@ -586,7 +586,7 @@ a:focus-visible {
   height: 108px;
   display: grid;
   align-content: center;
-  gap: 6px;
+  gap: 4px;
   border: 3px solid #087b97;
   border-radius: 18px;
   padding: 0 24px;
@@ -596,6 +596,13 @@ a:focus-visible {
   transform: translateX(-50%);
 }
 
+.gf-deck-picker__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+}
+
 .gf-deck-picker label {
   display: grid;
   grid-template-columns: 1fr 260px;
@@ -603,7 +610,9 @@ a:focus-visible {
 }
 
 .gf-deck-picker select {
-  height: 46px;
+  min-width: 0;
+  height: 40px;
+  font-size: 18px;
   border: 2px solid #87aa9a;
   border-radius: 9px;
   color: #006f8f;
@@ -612,9 +621,333 @@ a:focus-visible {
 }
 
 .gf-deck-picker p {
+  max-height: 57px;
   margin: 0;
-  font-size: 16px;
+  padding-bottom: 3px;
+  overflow-y: auto;
+  font-size: 13px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
   text-align: center;
+}
+
+.gf-deck-link,
+.gf-deck-panel button {
+  border: 2px solid #87aa9a;
+  border-radius: 9px;
+  padding: 5px 12px;
+  color: #eeffee;
+  background: #008f6f;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.gf-setup-panel--passphrase .gf-deck-link {
+  position: absolute;
+  top: 500px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.gf-deck-screen {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  padding: 12px 24px;
+  color: #005f7a;
+}
+
+.gf-deck-screen [hidden] {
+  display: none;
+}
+
+.gf-deck-panel {
+  height: 100%;
+  border: 3px solid #087b97;
+  border-radius: 18px;
+  padding: 12px 20px;
+  overflow-y: auto;
+  background: #f1fff6;
+  font-size: 16px;
+}
+
+.gf-deck-panel p {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+
+.gf-deck-panel h2 {
+  margin: 0;
+  font-size: 26px;
+}
+
+.gf-deck-panel h2:focus {
+  outline: none;
+}
+
+.gf-deck-panel input,
+.gf-deck-panel select,
+.gf-deck-panel textarea {
+  min-width: 0;
+  border: 2px solid #87aa9a;
+  border-radius: 7px;
+  padding: 4px 8px;
+  color: #005f7a;
+  background: #eeffaa;
+  font: inherit;
+}
+
+.gf-deck-panel input[aria-invalid] {
+  border-color: #b94b55;
+  background: #ffeeee;
+}
+
+.gf-deck-panel button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.gf-deck-panel button.gf-deck-danger {
+  color: #8f2630;
+  background: #ffeeee;
+}
+
+.gf-deck-panel button.gf-deck-save {
+  color: #445;
+  background: #ffeab0;
+}
+
+.gf-deck-panel :is(button, input, select, textarea, summary):focus-visible,
+.gf-deck-link:focus-visible {
+  outline: 3px solid #d2691e;
+  outline-offset: 2px;
+}
+
+.gf-deck-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.gf-deck-status {
+  min-height: 24px;
+  font-weight: 700;
+}
+
+.gf-deck-error {
+  color: #8f2630;
+  font-weight: 700;
+}
+
+.gf-deck-create {
+  margin-block: 6px 14px;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.gf-deck-create label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.gf-deck-create select {
+  width: 320px;
+}
+
+.gf-deck-list {
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  list-style: none;
+}
+
+.gf-deck-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+  border: 2px solid #87aa9a;
+  border-radius: 10px;
+  padding: 6px 12px;
+  background: #ffffff;
+}
+
+.gf-deck-list strong {
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+
+.gf-deck-import {
+  margin-top: 14px;
+}
+
+.gf-deck-import summary {
+  width: fit-content;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.gf-deck-import label {
+  margin-block: 8px;
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  align-items: start;
+}
+
+.gf-deck-import textarea {
+  resize: vertical;
+}
+
+.gf-deck-import ul {
+  margin: 8px 0;
+  padding-left: 1.4em;
+}
+
+.gf-deck-panel--editor {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.gf-deck-editor-head {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 20px;
+  align-items: center;
+}
+
+.gf-deck-editor-head > .gf-deck-buttons {
+  justify-content: flex-end;
+}
+
+.gf-deck-editor-head p {
+  margin: 0;
+}
+
+.gf-deck-editor-head .gf-deck-error {
+  font-size: 14px;
+}
+
+/* Reserved, so that the cards below do not move while typing. */
+.gf-deck-editor-head [data-deck-cards-error] {
+  grid-column: 1 / -1;
+  min-height: 21px;
+}
+
+.gf-deck-field {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr);
+  align-items: center;
+}
+
+.gf-deck-totals {
+  font-weight: 700;
+}
+
+.gf-deck-cards {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin-top: 8px;
+  border-top: 2px solid #87aa9a;
+  overflow-y: auto;
+  scroll-padding-top: 56px;
+}
+
+.gf-deck-cards header {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 4px;
+  background: #d5f5e6;
+}
+
+.gf-deck-cards header button {
+  font-size: 13px;
+}
+
+.gf-deck-cards header span {
+  font-size: 13px;
+}
+
+.gf-deck-cards h3 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.gf-deck-cards ul {
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 20px;
+  list-style: none;
+}
+
+.gf-deck-cards li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 76px 74px;
+  gap: 0 8px;
+  align-items: center;
+  border-bottom: 1px solid #b9d8ca;
+  padding: 5px 4px;
+}
+
+.gf-deck-cards li label {
+  font-weight: 700;
+}
+
+.gf-deck-cards li small {
+  grid-row: 2;
+  font-size: 13px;
+}
+
+.gf-deck-cards li span,
+.gf-deck-cards li input {
+  grid-row: 1 / span 2;
+  text-align: right;
+}
+
+.gf-deck-cards li span {
+  grid-column: 2;
+  font-size: 14px;
+}
+
+.gf-deck-cards li input {
+  grid-column: 3;
+}
+
+.gf-deck-cards .gf-deck-card--out label,
+.gf-deck-cards .gf-deck-card--out small,
+.gf-deck-cards .gf-deck-card--out span {
+  color: #5d7480;
+}
+
+.gf-deck-dialog {
+  max-width: 460px;
+  border: 3px solid #087b97;
+  border-radius: 14px;
+  padding: 18px 22px;
+  color: #005f7a;
+  background: #f1fff6;
+}
+
+.gf-deck-dialog::backdrop {
+  background: rgb(15 35 31 / 60%);
+}
+
+.gf-deck-dialog .gf-deck-buttons {
+  margin-top: 14px;
+  justify-content: flex-end;
 }
 
 .gf-end-time {
@@ -711,6 +1044,10 @@ a:focus-visible {
   position: static;
   width: auto;
   transform: none;
+}
+
+.gf-room-settings .gf-deck-picker select {
+  height: 40px;
 }
 
 .gf-room-settings + .gf-setup-submit {

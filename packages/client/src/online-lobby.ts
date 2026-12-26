@@ -1,14 +1,11 @@
+import { CARD_DEFINITIONS_BY_ID } from "../../shared/src/cards.ts";
 import {
-  CARD_DEFINITIONS_BY_ID,
-  JA_CARD_TEXT
-} from "../../shared/src/cards.ts";
-import type {
-  CardCategory,
-  CardTextCatalog
-} from "../../shared/src/card-types.ts";
-import { OFFICIAL_DECK_PRESETS } from "../../shared/src/deck-preset.ts";
+  deckSelectionFor,
+  officialDeckPreset
+} from "../../shared/src/deck-preset.ts";
 import type {
   DeckCardEntry,
+  DeckPreset,
   DeckSelection
 } from "../../shared/src/deck-preset.ts";
 import type { GameCommand } from "../../shared/src/model.ts";
@@ -18,6 +15,13 @@ import type {
   OnlineRoomDeckDetails,
   OnlineRoomDeckSummary
 } from "../../shared/src/protocol.ts";
+import {
+  DECK_CATEGORIES,
+  deckCardText,
+  deckShareText,
+  escapeHtml,
+  renderDeckOptions
+} from "./deck-view.ts";
 import { renderSoundControl } from "./sound-control.ts";
 
 export type OnlineRoomSeat = {
@@ -102,7 +106,9 @@ export type OnlineRoomTransport = {
   ready(
     roomId: string,
     csrfToken: string,
-    ready: boolean
+    ready: boolean,
+    /** The deck on screen. The server refuses if the room has another one. */
+    deckContentKey?: string
   ): Promise<OnlineRoom>;
   returnToLobby(
     roomId: string,
@@ -193,6 +199,8 @@ async function requireSuccess<T>(
             "このルームは開始済みです。観戦許可がある場合は観戦してください。",
           DUPLICATE_PARTICIPANT:
             "同じ参加者が別タブで接続済みです。元のタブへ戻るか再参加してください。",
+          DECK_CHANGED:
+            "デッキが変更されました。内容を確認してから、もう一度「準備完了」を押してください。",
           ROOM_EXPIRED:
             "このルームは期限切れです。新しい合言葉で部屋を作ってください。"
         } as Readonly<Record<string, string>>)[failure.code]
@@ -274,11 +282,11 @@ export function createOnlineRoomTransport(
       );
       return body.room;
     },
-    async ready(roomId, csrfToken, ready) {
+    async ready(roomId, csrfToken, ready, deckContentKey) {
       const body = await requireSuccess<{ room: OnlineRoom }>(
         await post(
           `/api/rooms/${encodeURIComponent(roomId)}/ready`,
-          { ready },
+          { ready, deckContentKey },
           csrfToken
         ),
         "準備状態を更新できませんでした。"
@@ -432,48 +440,11 @@ export function createOnlineRoomTransport(
   };
 }
 
-function escapeHtml(value: string): string {
-  return value.replace(
-    /[&<>"']/gu,
-    (character) =>
-      ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#39;"
-      })[character] ?? character
-  );
-}
-
-const DECK_CATEGORY_LABELS: ReadonlyArray<
-  readonly [label: string, category: CardCategory]
-> = [
-  ["取引", "TRADE"],
-  ["武器", "WEAPON"],
-  ["防具", "ARMOR"],
-  ["雑貨", "GOODS"],
-  ["奇跡", "MIRACLE"]
-];
-
-function cardName(cardDefinitionId: string): string {
-  const texts: CardTextCatalog = JA_CARD_TEXT;
-  const key = CARD_DEFINITIONS_BY_ID.get(cardDefinitionId)
-    ?.nameTextKey.replace(/\.name$/u, "");
-  return (key === undefined ? undefined : texts[key]?.name) ??
-    cardDefinitionId;
-}
-
-function shareText(weight: number, totalWeight: number): string {
-  const percent = (weight / totalWeight) * 100;
-  return percent < 0.05 ? "0.1%未満" : `${percent.toFixed(1)}%`;
-}
-
 export function renderDeckContents(cards: readonly DeckCardEntry[]): string {
   const weightOf = (entries: readonly DeckCardEntry[]): number =>
     entries.reduce((sum, { weight }) => sum + weight, 0);
   const totalWeight = weightOf(cards);
-  return DECK_CATEGORY_LABELS.map(([label, category]) => {
+  return DECK_CATEGORIES.map(({ label, category }) => {
     const entries = cards
       .filter(
         ({ cardDefinitionId }) =>
@@ -484,12 +455,12 @@ export function renderDeckContents(cards: readonly DeckCardEntry[]): string {
     return `
       <h3>${label}
         <small>${entries.length}種 ${
-          shareText(weightOf(entries), totalWeight)
+          deckShareText(weightOf(entries), totalWeight)
         }</small>
       </h3>
       <ul>${entries.map(({ cardDefinitionId, weight }) =>
-        `<li><span>${escapeHtml(cardName(cardDefinitionId))}</span>
-          <span>${shareText(weight, totalWeight)}</span></li>`
+        `<li><span>${escapeHtml(deckCardText(cardDefinitionId).name)}</span>
+          <span>${deckShareText(weight, totalWeight)}</span></li>`
       ).join("")}</ul>
     `;
   }).join("");
@@ -501,17 +472,48 @@ export type LobbyDeckState = {
   contentsOpen: boolean;
   /** Null until the contents of the current deck have been loaded. */
   contents: OnlineRoomDeckDetails | null;
+  /** The decks saved in this browser. */
+  userDecks?: readonly DeckPreset[];
 };
+
+/** The saved deck that the room deck was probably taken from. */
+function savedDeckLike(
+  deck: OnlineRoomDeckSummary,
+  userDecks: readonly DeckPreset[]
+): DeckPreset | undefined {
+  return userDecks.find(({ presetId, name, description }) =>
+    presetId === deck.presetId &&
+    name === deck.name &&
+    description === deck.description
+  );
+}
+
+/** Whether both card lists, each sorted by ID, are the same. */
+function sameCards(
+  left: readonly DeckCardEntry[],
+  right: readonly DeckCardEntry[]
+): boolean {
+  return left.length === right.length &&
+    left.every(({ cardDefinitionId, weight }, index) =>
+      cardDefinitionId === right[index]?.cardDefinitionId &&
+      weight === right[index]?.weight
+    );
+}
 
 export function renderLobbyDeck(
   deck: OnlineRoomDeckSummary,
   state: LobbyDeckState
 ): string {
-  const options = OFFICIAL_DECK_PRESETS.map(({ presetId, name }) => ({
-    presetId,
-    name
-  }));
-  const selectable = options.some(({ presetId }) => presetId === deck.presetId);
+  const userDecks = state.userDecks ?? [];
+  const saved = savedDeckLike(deck, userDecks);
+  // A saved deck edited since is another deck: the room keeps its own copy.
+  const selectable =
+    officialDeckPreset(deck.presetId) !== null ||
+    (
+      saved !== undefined &&
+      state.contents !== null &&
+      sameCards(saved.cards, state.contents.cards)
+    );
   return `
     <section class="lobby-deck" aria-label="デッキ">
       ${
@@ -524,13 +526,12 @@ export function renderLobbyDeck(
                     ? ""
                     : `<option value="" selected disabled>${
                         escapeHtml(deck.name)
-                      }</option>`
+                      }（この部屋の内容）</option>`
                 }
-                ${options.map(({ presetId, name }) =>
-                  `<option value="${escapeHtml(presetId)}"${
-                    presetId === deck.presetId ? " selected" : ""
-                  }>${escapeHtml(name)}</option>`
-                ).join("")}
+                ${renderDeckOptions(
+                  selectable ? deck.presetId : null,
+                  userDecks
+                )}
               </select>
             </label>`
           : `<p class="lobby-deck__name">
@@ -584,6 +585,8 @@ export type OnlineLobbyMountOptions = {
   transport?: OnlineRoomTransport;
   pollIntervalMs?: number;
   clipboard?: Pick<Clipboard, "writeText">;
+  /** The decks saved in this browser, read again for every rendering. */
+  userDecks?: () => readonly DeckPreset[];
   onStarted: (snapshot: GameViewState, matchId: string) => void;
   onLeave?: () => void;
   onOpenDebugPlayer?: () => void;
@@ -606,6 +609,9 @@ export function mountOnlineLobby(
   let deckContentsOpen = false;
   let deckContents: OnlineRoomDeckDetails | null = null;
   let loadingDeckKey: string | null = null;
+  let failedDeckKey: string | null = null;
+  /** Contents are also needed to tell whether a saved deck is in use. */
+  let compareSavedDeck = false;
 
   const report = (error: unknown): void => {
     options.onError?.(
@@ -618,7 +624,10 @@ export function mountOnlineLobby(
   const loadDeckContents = (): void => {
     const { contentKey } = room.deck;
     if (
-      !deckContentsOpen ||
+      !(
+        deckContentsOpen ||
+        (compareSavedDeck && failedDeckKey !== contentKey)
+      ) ||
       deckContents?.contentKey === contentKey ||
       loadingDeckKey === contentKey
     ) {
@@ -631,6 +640,8 @@ export function mountOnlineLobby(
         if (!disposed) render();
       })
       .catch((error: unknown) => {
+        failedDeckKey = contentKey;
+        if (!deckContentsOpen) return;
         // Closing the panel lets the player retry by opening it again.
         deckContentsOpen = false;
         report(error);
@@ -658,8 +669,12 @@ export function mountOnlineLobby(
       room.hostParticipantId === options.participantId ||
       (ownSeat?.isHost ?? false);
     const hiddenBrawl = room.accessMode === "PASSPHRASE";
+    const deckEditable = isHost && room.status === "OPEN";
+    const userDecks = deckEditable ? options.userDecks?.() ?? [] : [];
+    compareSavedDeck = savedDeckLike(room.deck, userDecks) !== undefined;
     const deckMarkup = renderLobbyDeck(room.deck, {
-      editable: isHost && room.status === "OPEN",
+      editable: deckEditable,
+      userDecks,
       contentsOpen: deckContentsOpen,
       contents:
         deckContents?.contentKey === room.deck.contentKey
@@ -960,11 +975,17 @@ export function mountOnlineLobby(
           render();
           return;
         }
+        const presetId = event.currentTarget.value;
+        const deck =
+          officialDeckPreset(presetId) ??
+          userDecks.find((saved) => saved.presetId === presetId);
+        if (!deck) return;
         busy = true;
-        void transport.setDeck(room.roomId, options.csrfToken, {
-          kind: "OFFICIAL",
-          presetId: event.currentTarget.value
-        }).then(update).catch(rejectChoice).finally(() => {
+        void transport.setDeck(
+          room.roomId,
+          options.csrfToken,
+          deckSelectionFor(deck)
+        ).then(update).catch(rejectChoice).finally(() => {
           busy = false;
         });
       });
@@ -981,7 +1002,8 @@ export function mountOnlineLobby(
       void transport.ready(
         room.roomId,
         options.csrfToken,
-        !ownSeat.ready
+        !ownSeat.ready,
+        room.deck.contentKey
       ).then(update).catch(report).finally(() => {
         busy = false;
       });
