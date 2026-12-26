@@ -1,4 +1,4 @@
-import type { CardDefinition } from "./card-types.ts";
+import type { CardCategory, CardDefinition } from "./card-types.ts";
 import {
   CARD_POOL_VERSION,
   NORMAL_GRANT_POOL,
@@ -79,9 +79,47 @@ export const STANDARD_DECK_PRESET: DeckPreset = freezePreset({
   )
 });
 
-export const OFFICIAL_DECK_PRESETS: readonly DeckPreset[] = [
-  STANDARD_DECK_PRESET
-];
+/** The standard deck with every card of one category made more likely. */
+function boostedPreset(
+  presetId: string,
+  name: string,
+  description: string,
+  category: CardCategory,
+  factor: number
+): DeckPreset {
+  return freezePreset({
+    schemaVersion: DECK_PRESET_SCHEMA_VERSION,
+    presetId,
+    name,
+    description,
+    cardPoolVersion: CARD_POOL_VERSION,
+    cards: STANDARD_DECK_PRESET.cards.map(({ cardDefinitionId, weight }) => ({
+      cardDefinitionId,
+      weight:
+        GRANTABLE_CARDS_BY_ID.get(cardDefinitionId)?.category === category
+          ? weight * factor
+          : weight
+    }))
+  });
+}
+
+export const OFFICIAL_DECK_PRESETS: readonly DeckPreset[] = Object.freeze([
+  STANDARD_DECK_PRESET,
+  boostedPreset(
+    "official-weapons",
+    "武器まつり",
+    "武器が出やすい（標準の2倍）",
+    "WEAPON",
+    2
+  ),
+  boostedPreset(
+    "official-miracles",
+    "奇跡まつり",
+    "奇跡が出やすい（標準の3倍）",
+    "MIRACLE",
+    3
+  )
+]);
 
 export function officialDeckPreset(presetId: string): DeckPreset | null {
   return (
@@ -243,6 +281,33 @@ export function validateDeckPreset(value: unknown): DeckPresetValidation {
       cards: sortedCards(cards)
     }
   };
+}
+
+/**
+ * How a match creator names a deck. Official decks are chosen by ID only, so
+ * submitted contents can never pose as an official deck.
+ */
+export type DeckSelection = { kind: "OFFICIAL"; presetId: string };
+
+const OFFICIAL_SELECTION_KEYS = ["kind", "presetId"] as const;
+
+/** Validates an untrusted selection and returns the deck it names. */
+export function resolveDeckSelection(value: unknown): DeckPresetValidation {
+  if (!isRecord(value)) {
+    return { ok: false, errors: ["deck must be an object"] };
+  }
+  if (ownValue(value, "kind") !== "OFFICIAL") {
+    return { ok: false, errors: ["deck kind is not supported"] };
+  }
+  if (hasUnknownKeys(value, OFFICIAL_SELECTION_KEYS)) {
+    return { ok: false, errors: ["deck has unknown fields"] };
+  }
+  const presetId = ownValue(value, "presetId");
+  const preset =
+    typeof presetId === "string" ? officialDeckPreset(presetId) : null;
+  return preset
+    ? { ok: true, preset }
+    : { ok: false, errors: ["deck presetId is not an official deck"] };
 }
 
 /** The candidates for every normal grant in a match that uses this deck. */

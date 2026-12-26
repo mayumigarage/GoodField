@@ -116,3 +116,17 @@ type RealtimeFullSnapshot = {
 - 観戦者は`self = null`のスナップショットを受け取る。
 - 試合終了後は`phase = "MATCH_ENDED"`と`result`を復元する。
 - 接続が切れたクライアントの送信失敗は他の接続への配信を妨げない。
+
+## 8. 試合の作成
+
+修行(CPU戦)の試合は `POST /api/matches` で作成する。デッキは `deck` で指定する。
+
+```ts
+type DeckSelection = { kind: "OFFICIAL"; presetId: string };
+```
+
+- `deck`は省略でき、省略時は`official-standard`とする。
+- 公式デッキは`official-standard`、`official-weapons`、`official-miracles`のIDだけを
+  送る。カード内容は受け付けない。
+- 未知の`kind`、未知のID、未定義の項目は`INVALID_REQUEST`(HTTP 400)とし、
+  試合を作成しない。

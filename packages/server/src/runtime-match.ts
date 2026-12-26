@@ -4,6 +4,11 @@ import type {
   ServerResponse
 } from "node:http";
 
+import { resolveDeckSelection } from "../../shared/src/deck-preset.ts";
+import type {
+  DeckPreset,
+  DeckSelection
+} from "../../shared/src/deck-preset.ts";
 import type {
   Controller,
   EndTimeThreshold,
@@ -50,6 +55,7 @@ export type CreateRuntimeMatchInput = {
   cpuCount?: number;
   mode?: MatchMode;
   endTimeThreshold?: EndTimeThreshold | null;
+  deck?: DeckSelection;
 };
 
 export type RuntimeActorCredential = {
@@ -192,6 +198,21 @@ function requireEndTimeThreshold(
   );
 }
 
+function requireDeck(value: unknown): DeckPreset {
+  const resolved = resolveDeckSelection(value);
+  if (resolved.ok) return resolved.preset;
+  throw new RuntimeMatchError(
+    "INVALID_REQUEST",
+    `Invalid deck: ${resolved.errors.join("; ")}`,
+    400
+  );
+}
+
+function parseDeckSelection(value: unknown): DeckSelection | undefined {
+  if (value === undefined) return undefined;
+  return { kind: "OFFICIAL", presetId: requireDeck(value).presetId };
+}
+
 function validateParticipants(
   players: readonly RuntimePlayerInput[]
 ): RuntimePlayerInput[] {
@@ -289,7 +310,8 @@ export function parseCreateRuntimeMatchRequest(
       "displayName",
       "cpuCount",
       "mode",
-      "endTimeThreshold"
+      "endTimeThreshold",
+      "deck"
     ])
   ) {
     throw new RuntimeMatchError(
@@ -300,6 +322,7 @@ export function parseCreateRuntimeMatchRequest(
   }
   const mode = requireMode(value.mode);
   const endTimeThreshold = requireEndTimeThreshold(value.endTimeThreshold);
+  const deck = parseDeckSelection(value.deck);
   if (value.players !== undefined) {
     if (value.displayName !== undefined || value.cpuCount !== undefined) {
       throw new RuntimeMatchError(
@@ -346,13 +369,15 @@ export function parseCreateRuntimeMatchRequest(
     return {
       players: validateParticipants(players),
       mode,
-      ...(endTimeThreshold === undefined ? {} : { endTimeThreshold })
+      ...(endTimeThreshold === undefined ? {} : { endTimeThreshold }),
+      ...(deck === undefined ? {} : { deck })
     };
   }
   return {
     players: localParticipants(value.displayName, value.cpuCount),
     mode,
-    ...(endTimeThreshold === undefined ? {} : { endTimeThreshold })
+    ...(endTimeThreshold === undefined ? {} : { endTimeThreshold }),
+    ...(deck === undefined ? {} : { deck })
   };
 }
 
@@ -428,6 +453,9 @@ export class RuntimeMatchService {
       ...(parsed.endTimeThreshold === undefined
         ? {}
         : { endTimeThreshold: parsed.endTimeThreshold }),
+      ...(parsed.deck === undefined
+        ? {}
+        : { deck: requireDeck(parsed.deck) }),
       now
     });
     this.#matchIds.add(matchId);

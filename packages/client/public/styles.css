@@ -550,7 +550,7 @@ a:focus-visible {
 
 .gf-player-count-control {
   position: absolute;
-  top: 150px;
+  top: 78px;
   left: 50%;
   width: 590px;
   height: 100px;
@@ -578,9 +578,48 @@ a:focus-visible {
   cursor: pointer;
 }
 
+.gf-deck-picker {
+  position: absolute;
+  top: 192px;
+  left: 50%;
+  width: 590px;
+  height: 108px;
+  display: grid;
+  align-content: center;
+  gap: 6px;
+  border: 3px solid #087b97;
+  border-radius: 18px;
+  padding: 0 24px;
+  background: rgb(241 240 255 / 94%);
+  font-size: 24px;
+  font-weight: 700;
+  transform: translateX(-50%);
+}
+
+.gf-deck-picker label {
+  display: grid;
+  grid-template-columns: 1fr 260px;
+  align-items: center;
+}
+
+.gf-deck-picker select {
+  height: 46px;
+  border: 2px solid #87aa9a;
+  border-radius: 9px;
+  color: #006f8f;
+  background: #eeffaa;
+  cursor: pointer;
+}
+
+.gf-deck-picker p {
+  margin: 0;
+  font-size: 16px;
+  text-align: center;
+}
+
 .gf-end-time {
   position: absolute;
-  top: 298px;
+  top: 318px;
   left: 50%;
   width: 200px;
   height: 70px;
@@ -1279,6 +1318,7 @@ a:focus-visible {
   }
 
   .gf-player-count-control,
+  .gf-deck-picker,
   .gf-room-settings {
     width: min(92vw, 590px);
   }
@@ -1291,6 +1331,15 @@ a:focus-visible {
   .gf-setup-submit {
     width: min(88vw, 480px);
     font-size: clamp(34px, 10vw, 54px);
+  }
+
+  .gf-deck-picker {
+    padding: 0 12px;
+    font-size: 18px;
+  }
+
+  .gf-deck-picker label {
+    grid-template-columns: 1fr 62%;
   }
 
   .gf-room-settings > label {

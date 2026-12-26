@@ -1,3 +1,12 @@
+import {
+  OFFICIAL_DECK_PRESETS,
+  officialDeckPreset,
+  STANDARD_DECK_PRESET
+} from "../../shared/src/deck-preset.ts";
+import type {
+  DeckPreset,
+  DeckSelection
+} from "../../shared/src/deck-preset.ts";
 import type { GameCommand } from "../../shared/src/model.ts";
 import type {
   GameCommandApiResponse,
@@ -24,6 +33,7 @@ const ONLINE_ADMISSION_STORAGE_KEY = "goodfield.online-admission.v1";
 const ONLINE_RESUME_STORAGE_KEY = "goodfield.online-resume.v1";
 const SAVED_DISPLAY_NAME_STORAGE_KEY = "goodfield.display-name.v1";
 const SAVED_PASSPHRASE_STORAGE_KEY = "goodfield.passphrase.v1";
+const SAVED_DECK_STORAGE_KEY = "goodfield.deck-preset.v1";
 const BATTLE_STYLE_ID = "goodfield-battle-screen-styles";
 
 export type LocalActorCredential = {
@@ -67,7 +77,8 @@ type FetchLike = (
 export type LocalMatchTransport = {
   createMatch(
     displayName: string,
-    cpuCount: number
+    cpuCount: number,
+    deck?: DeckSelection
   ): Promise<LocalMatchCreatedResponse>;
   restoreMatch(
     credential: LocalActorCredential
@@ -105,11 +116,16 @@ export function createLocalMatchTransport(
   fetcher: FetchLike = fetch
 ): LocalMatchTransport {
   return {
-    async createMatch(displayName, cpuCount) {
+    async createMatch(displayName, cpuCount, deck) {
       const response = await fetcher("/api/matches", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ displayName, cpuCount, mode: "TRAINING" })
+        body: JSON.stringify({
+          displayName,
+          cpuCount,
+          mode: "TRAINING",
+          deck
+        })
       });
       const body = await responseJson(response);
       if (
@@ -276,6 +292,32 @@ function escapeHtml(value: string): string {
         "'": "&#39;"
       })[character] ?? character
   );
+}
+
+/** The official deck with this ID, or the standard deck for unknown IDs. */
+export function selectableDeck(presetId: string): DeckPreset {
+  return officialDeckPreset(presetId) ?? STANDARD_DECK_PRESET;
+}
+
+export function renderDeckPicker(selectedPresetId: string): string {
+  const selected = selectableDeck(selectedPresetId);
+  return `
+    <div class="gf-deck-picker">
+      <label>
+        <span>デッキ</span>
+        <select name="deckPresetId" data-deck-select>
+          ${OFFICIAL_DECK_PRESETS.map((preset) =>
+            `<option value="${escapeHtml(preset.presetId)}"${
+              preset.presetId === selected.presetId ? " selected" : ""
+            }>${escapeHtml(preset.name)}</option>`
+          ).join("")}
+        </select>
+      </label>
+      <p data-deck-description aria-live="polite">${
+        escapeHtml(selected.description)
+      }</p>
+    </div>
+  `;
 }
 
 function ensureBattleStyles(documentObject: Document): void {
@@ -951,9 +993,15 @@ export function mountGoodFieldBrowserApp(
           formData.get("displayName") ?? ""
         ).trim();
         const cpuCount = Number(formData.get("cpuCount"));
+        const deck = selectableDeck(
+          String(formData.get("deckPresetId") ?? "")
+        );
         if (submit) submit.disabled = true;
         renderNotice("試合を準備しています…");
-        void transport.createMatch(selectedDisplayName, cpuCount)
+        void transport.createMatch(selectedDisplayName, cpuCount, {
+          kind: "OFFICIAL",
+          presetId: deck.presetId
+        })
           .then((created) => {
             showBattle(created.snapshot, {
               matchId: created.matchId,
@@ -971,6 +1019,20 @@ export function mountGoodFieldBrowserApp(
               "error"
             );
           });
+      });
+    };
+
+    const bindDeckPicker = (): void => {
+      const select = root.querySelector<HTMLSelectElement>(
+        "[data-deck-select]"
+      );
+      const description = root.querySelector<HTMLElement>(
+        "[data-deck-description]"
+      );
+      select?.addEventListener("change", () => {
+        const deck = selectableDeck(select.value);
+        if (description) description.textContent = deck.description;
+        writeSaved(SAVED_DECK_STORAGE_KEY, deck.presetId);
       });
     };
 
@@ -1042,6 +1104,7 @@ export function mountGoodFieldBrowserApp(
                   }).join("")}
                 </select>
               </label>
+              ${renderDeckPicker(readSaved(SAVED_DECK_STORAGE_KEY))}
               <div class="gf-end-time">
                 <span>終末の時</span>
                 <strong>G.F.75</strong>
@@ -1054,6 +1117,7 @@ export function mountGoodFieldBrowserApp(
         `,
         renderModes
       );
+      bindDeckPicker();
       bindLocalForm();
     };
 

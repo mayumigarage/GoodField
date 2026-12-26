@@ -134,7 +134,7 @@ test("T-066 the standard deck is exactly the standard grant pool", () => {
     deckGrantPool(STANDARD_DECK_PRESET).sort(byKey),
     [...NORMAL_GRANT_POOL].sort(byKey)
   );
-  assert.deepEqual(OFFICIAL_DECK_PRESETS, [STANDARD_DECK_PRESET]);
+  assert.deepEqual(OFFICIAL_DECK_PRESETS[0], STANDARD_DECK_PRESET);
   assert.equal(
     officialDeckPreset(STANDARD_DECK_PRESET_ID),
     STANDARD_DECK_PRESET
