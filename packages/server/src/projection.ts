@@ -1,7 +1,6 @@
 import type { CardDefinition, Element } from "../../shared/src/card-types.ts";
 import {
   CARD_DEFINITIONS_BY_ID,
-  attackStandsAlone,
   instructionsOfKind
 } from "../../shared/src/cards.ts";
 import type {
@@ -19,6 +18,7 @@ import type {
   SelfPrivateView
 } from "../../shared/src/protocol.ts";
 import {
+  canDeclareAttack,
   canDefenseBlock,
   canPray,
   hasCounterOrFilterEffect,
@@ -118,6 +118,10 @@ function composesWithPrimaryAttack(definition: CardDefinition): boolean {
   );
 }
 
+function isPrimaryAttack(definition: CardDefinition): boolean {
+  return instructionsOfKind(definition, "ATTACK")[0]?.additive === false;
+}
+
 function isPureCostCutter(definition: CardDefinition): boolean {
   return (
     instructionsOfKind(definition, "SPECIAL").some(
@@ -135,6 +139,8 @@ function minimumActionCards(
 ): {
   cardInstanceIds: string[];
   additiveCardInstanceIds: string[];
+  /** Direct-use miracles accept one cost cutter in total. */
+  directAdditiveCardInstanceIds: string[];
 } {
   const requiredCostCutter =
     definition.category === "MIRACLE" &&
@@ -147,7 +153,10 @@ function minimumActionCards(
       : [...primaryCardInstanceIds],
     additiveCardInstanceIds: costCutterCardInstanceIds.filter(
       (instanceId) => instanceId !== requiredCostCutter
-    )
+    ),
+    directAdditiveCardInstanceIds: requiredCostCutter
+      ? []
+      : [...costCutterCardInstanceIds]
   };
 }
 
@@ -346,7 +355,7 @@ export function legalActionsFor(
           definition.category === "MIRACLE" ||
           definition.category === "GOODS" ||
           (definition.category === "ARMOR" &&
-            attackStandsAlone(definition))) &&
+            canDeclareAttack(definition))) &&
         composesWithPrimaryAttack(definition) &&
         (definition.mpCost ?? 0) <= player.mp
       );
@@ -362,19 +371,28 @@ export function legalActionsFor(
       );
     })
     .map(({ learnedMiracleId }) => learnedMiracleId);
+  const primaryAttackCardInstanceIds = player.hand
+    .filter((card) => isPrimaryAttack(definitionFor(card)))
+    .map(({ instanceId }) => instanceId);
+  // An attack has exactly one non-additive source, so a second one (精霊の杖,
+  // which also cuts costs) only joins an attack led by an additive card.
+  const additiveCardInstanceIdsFor = (definition: CardDefinition): string[] =>
+    isPrimaryAttack(definition)
+      ? additiveCardInstanceIds.filter(
+          (instanceId) => !primaryAttackCardInstanceIds.includes(instanceId)
+        )
+      : additiveCardInstanceIds;
   const costCutterCardInstanceIds = player.hand
     .filter((card) => isPureCostCutter(definitionFor(card)))
     .map(({ instanceId }) => instanceId);
   for (const card of player.hand) {
     const definition = definitionFor(card);
-    const attack = instructionsOfKind(definition, "ATTACK")[0];
     if (
       (definition.category === "WEAPON" ||
         definition.category === "MIRACLE" ||
         definition.category === "GOODS" ||
         definition.category === "ARMOR") &&
-      attack &&
-      attackStandsAlone(definition) &&
+      canDeclareAttack(definition) &&
       ((definition.mpCost ?? 0) <= player.mp ||
         (definition.category === "MIRACLE" &&
           costCutterCardInstanceIds.length > 0))
@@ -390,7 +408,7 @@ export function legalActionsFor(
         cardInstanceIds: minimum.cardInstanceIds,
         learnedMiracleIds: [],
         additiveCardInstanceIds: [
-          ...additiveCardInstanceIds.filter(
+          ...additiveCardInstanceIdsFor(definition).filter(
             (instanceId) =>
               !minimum.cardInstanceIds.includes(instanceId)
           ),
@@ -420,7 +438,7 @@ export function legalActionsFor(
         learnedMiracleIds: [],
         additiveCardInstanceIds:
           definition.category === "MIRACLE"
-            ? minimum.additiveCardInstanceIds
+            ? minimum.directAdditiveCardInstanceIds
             : [],
         additiveLearnedMiracleIds: [],
         targetPlayerIds: directTargetsFor(definition)
@@ -475,7 +493,7 @@ export function legalActionsFor(
         cardInstanceIds: minimum.cardInstanceIds,
         learnedMiracleIds: [miracle.learnedMiracleId],
         additiveCardInstanceIds: [
-          ...additiveCardInstanceIds.filter(
+          ...additiveCardInstanceIdsFor(definition).filter(
             (instanceId) =>
               !minimum.cardInstanceIds.includes(instanceId)
           ),
@@ -503,7 +521,7 @@ export function legalActionsFor(
         type: "DECLARE_ACTION",
         cardInstanceIds: minimum.cardInstanceIds,
         learnedMiracleIds: [miracle.learnedMiracleId],
-        additiveCardInstanceIds: minimum.additiveCardInstanceIds,
+        additiveCardInstanceIds: minimum.directAdditiveCardInstanceIds,
         additiveLearnedMiracleIds: [],
         targetPlayerIds: directTargetsFor(definition)
       });

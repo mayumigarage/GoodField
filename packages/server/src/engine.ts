@@ -1418,13 +1418,26 @@ export function reactionEffectFor(
   return null;
 }
 
+/** 攻{ダメージ} / 攻{ダメージ×2}: only ever answers damage that was received. */
+function hasCounterAttack(definition: CardDefinition): boolean {
+  return instructionsOfKind(definition, "ATTACK").some(
+    ({ amount }) => amount === "DAMAGE" || amount === "DAMAGE_X2"
+  );
+}
+
+/**
+ * Whether the card can carry an attack its owner declares. Counter rings also
+ * have an ATTACK instruction, but there is no damage to answer on a turn.
+ */
+export function canDeclareAttack(definition: CardDefinition): boolean {
+  return attackStandsAlone(definition) && !hasCounterAttack(definition);
+}
+
 export function hasCounterOrFilterEffect(
   definition: CardDefinition
 ): boolean {
   return (
-    instructionsOfKind(definition, "ATTACK").some(
-      ({ amount }) => amount === "DAMAGE" || amount === "DAMAGE_X2"
-    ) ||
+    hasCounterAttack(definition) ||
     instructionsOfKind(definition, "ADD_CALAMITY").some(
       ({ timing }) => timing === "COUNTER"
     ) ||
@@ -3340,7 +3353,7 @@ function automaticActionCandidates(
     const definition = CARD_DEFINITIONS_BY_ID.get(card.cardDefinitionId);
     if (!definition) continue;
     if (
-      attackStandsAlone(definition) &&
+      canDeclareAttack(definition) &&
       (definition.mpCost ?? 0) <= player.mp
     ) {
       candidates.push({
@@ -4451,7 +4464,9 @@ function handleDeclareAction(
       ({ definition, learnedMiracleId }) =>
         (!["WEAPON", "MIRACLE"].includes(definition.category) &&
           !(
-            definition.category === "ARMOR" && attackStandsAlone(definition)
+            definition.category === "ARMOR" &&
+            (canDeclareAttack(definition) ||
+              hasSpecialEffect(definition, "CUT_COST"))
           ) &&
           !(
             definition.category === "GOODS" &&
@@ -4515,7 +4530,7 @@ function handleDeclareAction(
   // other primary attack is selected.
   const armorOnlyAttack =
     primaryCount === 0 &&
-    sources.some(({ definition }) => attackStandsAlone(definition));
+    sources.some(({ definition }) => canDeclareAttack(definition));
   if (primaryCount !== 1 && !armorOnlyAttack) {
     return fail(
       context.state,
@@ -4527,7 +4542,7 @@ function handleDeclareAction(
     sources.find(({ definition }) => {
       const attack = instructionsOfKind(definition, "ATTACK")[0];
       return attack && !attack.additive;
-    }) ?? sources.find(({ definition }) => attackStandsAlone(definition))
+    }) ?? sources.find(({ definition }) => canDeclareAttack(definition))
   )?.definition;
   if (!primaryDefinition) {
     return fail(context.state, "INVALID_CARD_SELECTION", "Primary attack is missing");

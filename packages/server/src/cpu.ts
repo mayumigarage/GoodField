@@ -232,15 +232,17 @@ function commandForAction(
         accept: action.canAfford
       };
     case "DECLARE_REACTION": {
+      // CPUs defend with a single source, so anything that only works next to
+      // an attack-element filter is not a choice for them.
       const defenses = [
-        ...action.defenseCardInstanceIds.map((instanceId) => ({
-          kind: "CARD" as const,
-          instanceId
-        })),
-        ...action.defenseLearnedMiracleIds.map((instanceId) => ({
-          kind: "MIRACLE" as const,
-          instanceId
-        }))
+        ...action.defenseCardInstanceIds
+          .filter((id) => !(action.filterOnlyCardInstanceIds ?? []).includes(id))
+          .map((instanceId) => ({ kind: "CARD" as const, instanceId })),
+        ...action.defenseLearnedMiracleIds
+          .filter(
+            (id) => !(action.filterOnlyLearnedMiracleIds ?? []).includes(id)
+          )
+          .map((instanceId) => ({ kind: "MIRACLE" as const, instanceId }))
       ];
       const defense = selectOne(
         cursor,
