@@ -707,8 +707,18 @@ a:focus-visible {
   accent-color: #008f6f;
 }
 
+.gf-room-settings .gf-deck-picker {
+  position: static;
+  width: auto;
+  transform: none;
+}
+
 .gf-room-settings + .gf-setup-submit {
-  top: 420px;
+  top: 474px;
+}
+
+.gf-room-settings ~ .gf-terms-link {
+  top: 582px;
 }
 
 .gf-terms-link {
@@ -906,6 +916,83 @@ a:focus-visible {
   background: #f8fff5;
 }
 
+.lobby-deck {
+  position: relative;
+  margin-block: 1rem;
+  border: 2px solid #87aa9a;
+  border-radius: 0.65rem;
+  padding: 0.65rem 0.8rem;
+  background: #f8fff5;
+}
+
+.online-lobby .lobby-deck p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.online-lobby .lobby-deck__name {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  font-weight: 700;
+}
+
+.lobby-deck select {
+  min-width: 0;
+  border: 2px solid #87aa9a;
+  border-radius: 9px;
+  padding: 0.3rem 0.5rem;
+  color: #006f8f;
+  background: #eeffaa;
+  cursor: pointer;
+}
+
+.lobby-deck strong,
+.lobby-deck__description {
+  overflow-wrap: anywhere;
+}
+
+.lobby-deck summary {
+  width: fit-content;
+  color: #008f6f;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.lobby-deck summary:focus-visible,
+.lobby-deck__contents:focus-visible {
+  outline: 4px solid #fff3a0;
+  outline-offset: 3px;
+}
+
+.lobby-deck__contents {
+  max-height: 260px;
+  margin-top: 0.4rem;
+  border-top: 1px solid #87aa9a;
+  overflow-y: auto;
+  font-size: 15px;
+}
+
+.lobby-deck__contents h3 {
+  margin: 0.6rem 0 0.2rem;
+  font-size: 17px;
+}
+
+.lobby-deck__contents ul {
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 0 1.2rem;
+  list-style: none;
+}
+
+.lobby-deck__contents li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
 .lobby-actions {
   margin-top: 1.25rem;
   display: flex;
@@ -927,6 +1014,24 @@ a:focus-visible {
 .gf-stage--lobby::after {
   background: rgb(190 255 241 / 22%);
   backdrop-filter: blur(6px) saturate(0.82);
+}
+
+/* Above the blurred backdrop, and scrollable because the stage clips. */
+.gf-stage--lobby .online-lobby:not(.online-lobby--hidden) {
+  position: relative;
+  z-index: 2;
+  max-height: calc(100% - 32px);
+  margin-top: 16px;
+  padding: 1rem 2rem;
+  overflow-y: auto;
+}
+
+.online-lobby:not(.online-lobby--hidden) .online-lobby__status :is(h1, p) {
+  margin-block: 0.2rem;
+}
+
+.online-lobby:not(.online-lobby--hidden) .invite-row {
+  margin-block: 0.75rem;
 }
 
 .gf-lobby-broadcast {
@@ -1096,6 +1201,47 @@ a:focus-visible {
   color: #d46b78;
   background: #eeffee;
   text-align: center;
+}
+
+.hidden-brawl-arena .lobby-deck {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: end;
+  width: 200px;
+  margin: 0 0 14px;
+  border: 2px solid #83e1c2;
+  border-radius: 10px;
+  padding: 6px 10px;
+  color: #006f5c;
+  background: rgb(238 255 238 / 92%);
+  font-size: 14px;
+}
+
+.hidden-brawl-arena .lobby-deck__name {
+  display: grid;
+  gap: 2px;
+  font-size: 17px;
+  text-align: center;
+}
+
+.hidden-brawl-arena .lobby-deck__description {
+  max-height: 63px;
+  overflow-y: auto;
+}
+
+.hidden-brawl-arena .lobby-deck__contents {
+  position: absolute;
+  z-index: 4;
+  bottom: 0;
+  left: 210px;
+  width: 520px;
+  max-height: 380px;
+  margin: 0;
+  border: 3px solid #008f6f;
+  border-radius: 12px;
+  padding: 4px 14px 10px;
+  background: #f8fff5;
+  box-shadow: 0 10px 30px rgb(0 80 65 / 28%);
 }
 
 .hidden-brawl-arena .lobby-seats {

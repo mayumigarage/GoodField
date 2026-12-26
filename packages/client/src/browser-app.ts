@@ -1055,6 +1055,9 @@ export function mountGoodFieldBrowserApp(
         ).trim();
         const seatCount = Number(formData.get("seatCount"));
         const cpuCount = Number(formData.get("cpuCount"));
+        const deck = selectableDeck(
+          String(formData.get("deckPresetId") ?? "")
+        );
         if (submit) submit.disabled = true;
         renderNotice("オンラインルームを作成しています…");
         void onlineTransport.create({
@@ -1063,6 +1066,7 @@ export function mountGoodFieldBrowserApp(
           seatCount,
           cpuCount,
           allowSpectators: formData.get("allowSpectators") === "on",
+          deck: { kind: "OFFICIAL", presetId: deck.presetId },
           requestId: `browser-${globalThis.crypto.randomUUID()}`
         }).then((admission) => {
           clearNotice();
@@ -1166,6 +1170,7 @@ export function mountGoodFieldBrowserApp(
                   <input type="checkbox" name="allowSpectators">
                   <span>観戦者を許可する</span>
                 </label>
+                ${renderDeckPicker(readSaved(SAVED_DECK_STORAGE_KEY))}
               </div>
               <button type="submit" class="gf-setup-submit">
                 部屋を作る
@@ -1178,6 +1183,7 @@ export function mountGoodFieldBrowserApp(
         `,
         renderModes
       );
+      bindDeckPicker();
       bindOnlineForm();
     };
 

@@ -432,10 +432,20 @@ export class RuntimeMatchService {
     );
   }
 
-  create(input: CreateRuntimeMatchInput): RuntimeMatchCreated {
+  /**
+   * `serverDeck` is for trusted server code that already holds a full deck. It
+   * is a separate argument so that no request body can ever supply it.
+   */
+  create(
+    input: CreateRuntimeMatchInput,
+    serverDeck?: DeckPreset
+  ): RuntimeMatchCreated {
     const parsed = parseCreateRuntimeMatchRequest(input);
     const players = parsed.players;
     if (!players) throw new Error("Parsed players are missing");
+    const deck =
+      serverDeck ??
+      (parsed.deck === undefined ? undefined : requireDeck(parsed.deck));
     const now = requireIsoDate(this.#clock());
     const matchId = this.#uniqueIdentifier("match", this.#matchIds);
     const playerIds = new Set<string>();
@@ -453,9 +463,7 @@ export class RuntimeMatchService {
       ...(parsed.endTimeThreshold === undefined
         ? {}
         : { endTimeThreshold: parsed.endTimeThreshold }),
-      ...(parsed.deck === undefined
-        ? {}
-        : { deck: requireDeck(parsed.deck) }),
+      ...(deck === undefined ? {} : { deck }),
       now
     });
     this.#matchIds.add(matchId);

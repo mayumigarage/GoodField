@@ -1,7 +1,22 @@
+import {
+  CARD_DEFINITIONS_BY_ID,
+  JA_CARD_TEXT
+} from "../../shared/src/cards.ts";
+import type {
+  CardCategory,
+  CardTextCatalog
+} from "../../shared/src/card-types.ts";
+import { OFFICIAL_DECK_PRESETS } from "../../shared/src/deck-preset.ts";
+import type {
+  DeckCardEntry,
+  DeckSelection
+} from "../../shared/src/deck-preset.ts";
 import type { GameCommand } from "../../shared/src/model.ts";
 import type {
   GameCommandApiResponse,
-  GameViewState
+  GameViewState,
+  OnlineRoomDeckDetails,
+  OnlineRoomDeckSummary
 } from "../../shared/src/protocol.ts";
 import { renderSoundControl } from "./sound-control.ts";
 
@@ -24,6 +39,7 @@ export type OnlineRoom = {
   seatCount: number;
   allowSpectators: boolean;
   endTimeThreshold: 1 | 50 | 75 | 100 | 150 | null;
+  deck: OnlineRoomDeckSummary;
   createdAt: string;
   expiresAt: string;
   matchId: string | null;
@@ -58,6 +74,7 @@ export type OnlineRoomTransport = {
     seatCount: number;
     cpuCount: number;
     allowSpectators: boolean;
+    deck?: DeckSelection;
     requestId: string;
   }): Promise<OnlineAdmission>;
   join(input: {
@@ -115,6 +132,12 @@ export type OnlineRoomTransport = {
     roomId: string,
     csrfToken: string,
     endTimeThreshold: 1 | 50 | 75 | 100 | 150
+  ): Promise<OnlineRoom>;
+  deck(roomId: string): Promise<OnlineRoomDeckDetails>;
+  setDeck(
+    roomId: string,
+    csrfToken: string,
+    deck: DeckSelection
   ): Promise<OnlineRoom>;
   leave(
     roomId: string,
@@ -339,6 +362,26 @@ export function createOnlineRoomTransport(
       );
       return body.room;
     },
+    async deck(roomId) {
+      const body = await requireSuccess<{ deck: OnlineRoomDeckDetails }>(
+        await fetcher(`/api/rooms/${encodeURIComponent(roomId)}/deck`, {
+          credentials: "same-origin"
+        }),
+        "デッキの内容を取得できませんでした。"
+      );
+      return body.deck;
+    },
+    async setDeck(roomId, csrfToken, deck) {
+      const body = await requireSuccess<{ room: OnlineRoom }>(
+        await post(
+          `/api/rooms/${encodeURIComponent(roomId)}/deck`,
+          { deck },
+          csrfToken
+        ),
+        "デッキを変更できませんでした。"
+      );
+      return body.room;
+    },
     async leave(roomId, csrfToken) {
       const body = await requireSuccess<{ room: OnlineRoom | null }>(
         await post(
@@ -403,6 +446,126 @@ function escapeHtml(value: string): string {
   );
 }
 
+const DECK_CATEGORY_LABELS: ReadonlyArray<
+  readonly [label: string, category: CardCategory]
+> = [
+  ["取引", "TRADE"],
+  ["武器", "WEAPON"],
+  ["防具", "ARMOR"],
+  ["雑貨", "GOODS"],
+  ["奇跡", "MIRACLE"]
+];
+
+function cardName(cardDefinitionId: string): string {
+  const texts: CardTextCatalog = JA_CARD_TEXT;
+  const key = CARD_DEFINITIONS_BY_ID.get(cardDefinitionId)
+    ?.nameTextKey.replace(/\.name$/u, "");
+  return (key === undefined ? undefined : texts[key]?.name) ??
+    cardDefinitionId;
+}
+
+function shareText(weight: number, totalWeight: number): string {
+  const percent = (weight / totalWeight) * 100;
+  return percent < 0.05 ? "0.1%未満" : `${percent.toFixed(1)}%`;
+}
+
+export function renderDeckContents(cards: readonly DeckCardEntry[]): string {
+  const weightOf = (entries: readonly DeckCardEntry[]): number =>
+    entries.reduce((sum, { weight }) => sum + weight, 0);
+  const totalWeight = weightOf(cards);
+  return DECK_CATEGORY_LABELS.map(([label, category]) => {
+    const entries = cards
+      .filter(
+        ({ cardDefinitionId }) =>
+          CARD_DEFINITIONS_BY_ID.get(cardDefinitionId)?.category === category
+      )
+      .sort((left, right) => right.weight - left.weight);
+    if (entries.length === 0) return "";
+    return `
+      <h3>${label}
+        <small>${entries.length}種 ${
+          shareText(weightOf(entries), totalWeight)
+        }</small>
+      </h3>
+      <ul>${entries.map(({ cardDefinitionId, weight }) =>
+        `<li><span>${escapeHtml(cardName(cardDefinitionId))}</span>
+          <span>${shareText(weight, totalWeight)}</span></li>`
+      ).join("")}</ul>
+    `;
+  }).join("");
+}
+
+export type LobbyDeckState = {
+  /** Whether this viewer may change the deck now. */
+  editable: boolean;
+  contentsOpen: boolean;
+  /** Null until the contents of the current deck have been loaded. */
+  contents: OnlineRoomDeckDetails | null;
+};
+
+export function renderLobbyDeck(
+  deck: OnlineRoomDeckSummary,
+  state: LobbyDeckState
+): string {
+  const options = OFFICIAL_DECK_PRESETS.map(({ presetId, name }) => ({
+    presetId,
+    name
+  }));
+  const selectable = options.some(({ presetId }) => presetId === deck.presetId);
+  return `
+    <section class="lobby-deck" aria-label="デッキ">
+      ${
+        state.editable
+          ? `<label class="lobby-deck__name">
+              <span>デッキ</span>
+              <select data-lobby-deck-select>
+                ${
+                  selectable
+                    ? ""
+                    : `<option value="" selected disabled>${
+                        escapeHtml(deck.name)
+                      }</option>`
+                }
+                ${options.map(({ presetId, name }) =>
+                  `<option value="${escapeHtml(presetId)}"${
+                    presetId === deck.presetId ? " selected" : ""
+                  }>${escapeHtml(name)}</option>`
+                ).join("")}
+              </select>
+            </label>`
+          : `<p class="lobby-deck__name">
+              <span>デッキ</span>
+              <strong>${escapeHtml(deck.name)}</strong>
+            </p>`
+      }
+      <p class="lobby-deck__description">${escapeHtml(deck.description)}</p>
+      <details data-lobby-deck-details${state.contentsOpen ? " open" : ""}>
+        <summary data-lobby-deck-summary>カードの内訳</summary>
+        <div class="lobby-deck__contents" data-lobby-deck-contents
+          tabindex="0" role="region" aria-label="カードの内訳">${
+            state.contents === null
+              ? "<p>読み込んでいます…</p>"
+              : renderDeckContents(state.contents.cards)
+          }</div>
+      </details>
+    </section>
+  `;
+}
+
+/** Scrollable areas that keep their position when the lobby is rebuilt. */
+const SCROLL_SELECTORS = [
+  ".online-lobby",
+  "[data-lobby-deck-contents]"
+] as const;
+
+/** Controls that keep keyboard focus when the lobby is rebuilt. */
+const REFOCUS_SELECTORS = [
+  "[data-lobby-deck-select]",
+  "[data-lobby-deck-summary]",
+  "[data-lobby-deck-contents]",
+  "[data-end-time]"
+] as const;
+
 function requestId(): string {
   return `browser-${globalThis.crypto.randomUUID()}`;
 }
@@ -439,6 +602,10 @@ export function mountOnlineLobby(
   let timer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
   let busy = false;
+  let renderedRoom = "";
+  let deckContentsOpen = false;
+  let deckContents: OnlineRoomDeckDetails | null = null;
+  let loadingDeckKey: string | null = null;
 
   const report = (error: unknown): void => {
     options.onError?.(
@@ -448,7 +615,42 @@ export function mountOnlineLobby(
     );
   };
 
+  const loadDeckContents = (): void => {
+    const { contentKey } = room.deck;
+    if (
+      !deckContentsOpen ||
+      deckContents?.contentKey === contentKey ||
+      loadingDeckKey === contentKey
+    ) {
+      return;
+    }
+    loadingDeckKey = contentKey;
+    void transport.deck(room.roomId)
+      .then((deck) => {
+        deckContents = deck;
+        if (!disposed) render();
+      })
+      .catch((error: unknown) => {
+        // Closing the panel lets the player retry by opening it again.
+        deckContentsOpen = false;
+        report(error);
+        if (!disposed) render();
+      })
+      .finally(() => {
+        if (loadingDeckKey === contentKey) loadingDeckKey = null;
+      });
+  };
+
   const render = (): void => {
+    const focusedSelector = REFOCUS_SELECTORS.find((selector) => {
+      const element = root.querySelector(selector);
+      return element !== null &&
+        element === element.ownerDocument.activeElement;
+    });
+    const scrollTops = SCROLL_SELECTORS.map(
+      (selector) => root.querySelector(selector)?.scrollTop ?? 0
+    );
+    renderedRoom = JSON.stringify(room);
     const ownSeat = room.seats.find(
       (seat) => seat.participantId === options.participantId
     );
@@ -456,6 +658,14 @@ export function mountOnlineLobby(
       room.hostParticipantId === options.participantId ||
       (ownSeat?.isHost ?? false);
     const hiddenBrawl = room.accessMode === "PASSPHRASE";
+    const deckMarkup = renderLobbyDeck(room.deck, {
+      editable: isHost && room.status === "OPEN",
+      contentsOpen: deckContentsOpen,
+      contents:
+        deckContents?.contentKey === room.deck.contentKey
+          ? deckContents
+          : null
+    });
     const seats = room.seats.map((seat) => `
       <li class="lobby-seat${
         seat.participantId === options.participantId
@@ -563,6 +773,7 @@ export function mountOnlineLobby(
                     <span aria-hidden="true">●</span>
                   </button>
                 </section>
+                ${deckMarkup}
                 <ol class="lobby-seats" aria-label="参加者一覧">
                   ${seats}
                 </ol>
@@ -615,7 +826,8 @@ export function mountOnlineLobby(
                      </button>`
                   : ""}
               </div>`
-            : `<ol class="lobby-seats" aria-label="参加者一覧">${seats}</ol>`
+            : `${deckMarkup}
+              <ol class="lobby-seats" aria-label="参加者一覧">${seats}</ol>`
         }
         <div class="lobby-actions${hiddenBrawl ? " sr-only" : ""}">
           ${
@@ -725,7 +937,9 @@ export function mountOnlineLobby(
     );
     root.querySelector<HTMLSelectElement>("[data-end-time]")
       ?.addEventListener("change", (event) => {
-        if (busy || !(event.currentTarget instanceof HTMLSelectElement)) {
+        if (!(event.currentTarget instanceof HTMLSelectElement)) return;
+        if (busy) {
+          render();
           return;
         }
         const endTimeThreshold = Number(event.currentTarget.value) as
@@ -735,10 +949,32 @@ export function mountOnlineLobby(
           room.roomId,
           options.csrfToken,
           endTimeThreshold
-        ).then(update).catch(report).finally(() => {
+        ).then(update).catch(rejectChoice).finally(() => {
           busy = false;
         });
       });
+    root.querySelector<HTMLSelectElement>("[data-lobby-deck-select]")
+      ?.addEventListener("change", (event) => {
+        if (!(event.currentTarget instanceof HTMLSelectElement)) return;
+        if (busy) {
+          render();
+          return;
+        }
+        busy = true;
+        void transport.setDeck(room.roomId, options.csrfToken, {
+          kind: "OFFICIAL",
+          presetId: event.currentTarget.value
+        }).then(update).catch(rejectChoice).finally(() => {
+          busy = false;
+        });
+      });
+    const deckDetails = root.querySelector<HTMLDetailsElement>(
+      "[data-lobby-deck-details]"
+    );
+    deckDetails?.addEventListener("toggle", () => {
+      deckContentsOpen = deckDetails.open;
+      loadDeckContents();
+    });
     root.querySelector("[data-ready]")?.addEventListener("click", () => {
       if (!ownSeat || busy) return;
       busy = true;
@@ -782,6 +1018,21 @@ export function mountOnlineLobby(
         busy = false;
       });
     });
+    SCROLL_SELECTORS.forEach((selector, index) => {
+      const area = root.querySelector(selector);
+      if (area) area.scrollTop = scrollTops[index] ?? 0;
+    });
+    if (focusedSelector !== undefined) {
+      root.querySelector<HTMLElement>(focusedSelector)
+        ?.focus({ preventScroll: true });
+    }
+    loadDeckContents();
+  };
+
+  /** Puts a select back to the room's value after a refused change. */
+  const rejectChoice = (error: unknown): void => {
+    report(error);
+    if (!disposed) render();
   };
 
   const update = (nextRoom: OnlineRoom): void => {
@@ -792,7 +1043,8 @@ export function mountOnlineLobby(
         .catch(report);
       return;
     }
-    render();
+    // Rebuilding the lobby closes an open select, so skip unchanged polls.
+    if (JSON.stringify(room) !== renderedRoom) render();
   };
 
   const poll = (): void => {

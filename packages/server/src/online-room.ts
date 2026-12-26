@@ -1,4 +1,5 @@
 import {
+  createHash,
   createHmac,
   randomBytes,
   timingSafeEqual
@@ -8,12 +9,23 @@ import type {
   ServerResponse
 } from "node:http";
 
+import {
+  resolveDeckSelection,
+  STANDARD_DECK_PRESET,
+  validateDeckPreset
+} from "../../shared/src/deck-preset.ts";
+import type {
+  DeckPreset,
+  DeckSelection
+} from "../../shared/src/deck-preset.ts";
 import type {
   Controller,
   EndTimeThreshold
 } from "../../shared/src/model.ts";
 import type {
   GameViewState,
+  OnlineRoomDeckDetails,
+  OnlineRoomDeckSummary,
   RealtimeViewer
 } from "../../shared/src/protocol.ts";
 import {
@@ -79,6 +91,7 @@ export type OnlineRoomView = {
   seatCount: number;
   allowSpectators: boolean;
   endTimeThreshold: EndTimeThreshold | null;
+  deck: OnlineRoomDeckSummary;
   createdAt: string;
   expiresAt: string;
   matchId: string | null;
@@ -93,6 +106,7 @@ export type CreateOnlineRoomInput = {
   cpuCount?: number;
   allowSpectators?: boolean;
   endTimeThreshold?: EndTimeThreshold | null;
+  deck?: DeckSelection;
   requestId?: string;
 };
 
@@ -158,6 +172,9 @@ type OnlineRoom = {
   hostParticipantId: string;
   allowSpectators: boolean;
   endTimeThreshold: EndTimeThreshold | null;
+  /** The room's own copy. It is replaced as a whole, never mutated. */
+  deck: DeckPreset;
+  deckContentKey: string;
   createdAt: string;
   updatedAt: string;
   expiresAt: string;
@@ -195,6 +212,8 @@ export type OnlineRoomServiceSnapshot = {
     hostParticipantId: string;
     allowSpectators: boolean;
     endTimeThreshold: EndTimeThreshold | null;
+    /** Absent in snapshots saved before rooms had decks. */
+    deck?: DeckPreset;
     createdAt: string;
     updatedAt: string;
     expiresAt: string;
@@ -355,6 +374,34 @@ function optionalRequestId(value: unknown): string | undefined {
   return value;
 }
 
+function requireRoomDeck(value: unknown): DeckPreset {
+  const resolved = resolveDeckSelection(value);
+  if (resolved.ok) return structuredClone(resolved.preset);
+  throw new OnlineRoomError(
+    "INVALID_REQUEST",
+    `Invalid deck: ${resolved.errors.join("; ")}`
+  );
+}
+
+function restoredRoomDeck(value: unknown): DeckPreset {
+  const validation = validateDeckPreset(
+    value === undefined ? STANDARD_DECK_PRESET : value
+  );
+  if (!validation.ok) {
+    throw new Error(
+      `Online room deck is invalid: ${validation.errors.join("; ")}`
+    );
+  }
+  return validation.preset;
+}
+
+function deckContentKey(deck: DeckPreset): string {
+  return createHash("sha256")
+    .update(JSON.stringify(deck), "utf8")
+    .digest("base64url")
+    .slice(0, 16);
+}
+
 function safeEqual(left: Buffer | null, right: Buffer): boolean {
   return left !== null &&
     left.byteLength === right.byteLength &&
@@ -392,6 +439,7 @@ export function parseCreateOnlineRoomRequest(
       "cpuCount",
       "allowSpectators",
       "endTimeThreshold",
+      "deck",
       "requestId"
     ])
   ) {
@@ -441,6 +489,10 @@ export function parseCreateOnlineRoomRequest(
       "endTimeThreshold is invalid"
     );
   }
+  const deck: DeckSelection | undefined =
+    value.deck === undefined
+      ? undefined
+      : { kind: "OFFICIAL", presetId: requireRoomDeck(value.deck).presetId };
   const requestId = optionalRequestId(value.requestId);
   const passphrase =
     value.passphrase === undefined
@@ -453,6 +505,7 @@ export function parseCreateOnlineRoomRequest(
     cpuCount,
     allowSpectators,
     endTimeThreshold: endTimeThreshold as EndTimeThreshold | null,
+    ...(deck === undefined ? {} : { deck }),
     ...(requestId === undefined ? {} : { requestId })
   };
 }
@@ -632,12 +685,18 @@ export class OnlineRoomService {
             };
           }
         );
+        const deck =
+          input.deck === undefined
+            ? structuredClone(STANDARD_DECK_PRESET)
+            : requireRoomDeck(input.deck);
         const room: OnlineRoom = {
           roomId,
           status: "OPEN",
           hostParticipantId: participantId,
           allowSpectators: input.allowSpectators ?? false,
           endTimeThreshold: input.endTimeThreshold ?? null,
+          deck,
+          deckContentKey: deckContentKey(deck),
           createdAt: now,
           updatedAt: now,
           expiresAt: new Date(nowMs + this.#roomTtlMs).toISOString(),
@@ -1023,6 +1082,37 @@ export class OnlineRoomService {
     return this.#view(room);
   }
 
+  setDeck(session: OnlineSession, selection: DeckSelection): OnlineRoomView {
+    const deck = requireRoomDeck(selection);
+    const room = this.#requireHost(session);
+    this.#requireOpenRoom(room.roomId);
+    const contentKey = deckContentKey(deck);
+    if (contentKey === room.deckContentKey) return this.#view(room);
+    room.deck = deck;
+    room.deckContentKey = contentKey;
+    if (room.passphraseDigest === null) {
+      // Guests agreed to start with the previous deck.
+      for (const seat of room.seats) {
+        if (
+          seat.controller === "HUMAN" &&
+          seat.participantId !== room.hostParticipantId
+        ) {
+          seat.ready = false;
+        }
+      }
+    }
+    room.updatedAt = this.#clock();
+    return this.#view(room);
+  }
+
+  deck(session: OnlineSession): OnlineRoomDeckDetails {
+    const room = this.#requireSessionRoom(session);
+    return {
+      ...this.#deckSummary(room),
+      cards: structuredClone(room.deck.cards)
+    };
+  }
+
   setSeatController(
     session: OnlineSession,
     seatIndex: number,
@@ -1141,7 +1231,7 @@ export class OnlineRoomService {
               };
             }),
             endTimeThreshold: room.endTimeThreshold
-          });
+          }, room.deck);
           room.matchId = created.matchId;
           room.status = "STARTED";
           room.expiresAt = new Date(
@@ -1377,6 +1467,7 @@ export class OnlineRoomService {
         hostParticipantId: room.hostParticipantId,
         allowSpectators: room.allowSpectators,
         endTimeThreshold: room.endTimeThreshold,
+        deck: room.deck,
         createdAt: room.createdAt,
         updatedAt: room.updatedAt,
         expiresAt: room.expiresAt,
@@ -1466,12 +1557,15 @@ export class OnlineRoomService {
           rejoinDigest
         });
       }
+      const deck = restoredRoomDeck(value.deck);
       restored.set(value.roomId, {
         roomId: value.roomId,
         status: value.status,
         hostParticipantId: value.hostParticipantId,
         allowSpectators: value.allowSpectators,
         endTimeThreshold: value.endTimeThreshold,
+        deck,
+        deckContentKey: deckContentKey(deck),
         createdAt: value.createdAt,
         updatedAt: value.updatedAt,
         expiresAt: value.expiresAt,
@@ -1676,6 +1770,15 @@ export class OnlineRoomService {
     return candidates[randomByte % candidates.length] ?? null;
   }
 
+  #deckSummary(room: OnlineRoom): OnlineRoomDeckSummary {
+    return {
+      presetId: room.deck.presetId,
+      name: room.deck.name,
+      description: room.deck.description,
+      contentKey: room.deckContentKey
+    };
+  }
+
   #view(room: OnlineRoom): OnlineRoomView {
     const seats = room.seats.map((seat): OnlineRoomSeatView => {
       const participant = seat.participantId
@@ -1706,6 +1809,7 @@ export class OnlineRoomService {
       seatCount: room.seats.length,
       allowSpectators: room.allowSpectators,
       endTimeThreshold: room.endTimeThreshold,
+      deck: this.#deckSummary(room),
       createdAt: room.createdAt,
       expiresAt: room.expiresAt,
       matchId: room.matchId,
@@ -1883,7 +1987,7 @@ function roomPath(
   pathname: string
 ): { roomId: string; action: string | null; seatIndex: number | null } | null {
   const match =
-    /^\/api\/rooms\/([^/]+)(?:\/(join|rejoin|spectate|ready|lobby|entry|team|shuffle-teams|end-time|start|leave|match|session|invitation|seats)(?:\/([^/]+))?)?\/?$/u
+    /^\/api\/rooms\/([^/]+)(?:\/(join|rejoin|spectate|ready|lobby|entry|team|shuffle-teams|end-time|deck|start|leave|match|session|invitation|seats)(?:\/([^/]+))?)?\/?$/u
       .exec(pathname);
   if (!match?.[1]) return null;
   let roomId: string;
@@ -2182,6 +2286,13 @@ export function createOnlineRoomHttpHandler(
         });
         return;
       }
+      if (request.method === "GET" && route.action === "deck") {
+        writeJson(response, 200, {
+          ok: true,
+          deck: service.deck(session)
+        });
+        return;
+      }
       if (request.method === "GET" && route.action === "match") {
         writeJson(response, 200, {
           ok: true,
@@ -2287,6 +2398,19 @@ export function createOnlineRoomHttpHandler(
           session,
           body.endTimeThreshold as EndTimeThreshold
         );
+        commit();
+        writeJson(response, 200, { ok: true, room });
+        return;
+      }
+      if (request.method === "POST" && route.action === "deck") {
+        const body = await readJsonBody(request, maxRequestBodyBytes);
+        if (!isRecord(body) || !hasOnlyKeys(body, ["deck"])) {
+          throw new OnlineRoomError(
+            "INVALID_REQUEST",
+            "Deck request is invalid"
+          );
+        }
+        const room = service.setDeck(session, body.deck as DeckSelection);
         commit();
         writeJson(response, 200, { ok: true, room });
         return;

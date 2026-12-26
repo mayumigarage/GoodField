@@ -130,3 +130,36 @@ type DeckSelection = { kind: "OFFICIAL"; presetId: string };
   送る。カード内容は受け付けない。
 - 未知の`kind`、未知のID、未定義の項目は`INVALID_REQUEST`(HTTP 400)とし、
   試合を作成しない。
+
+### オンラインルームのデッキ
+
+| 要求 | 権限 | 内容 |
+|---|---|---|
+| `POST /api/rooms` | なし | `deck?: DeckSelection`。省略時は`official-standard` |
+| `POST /api/rooms/{roomId}/deck` | ホスト、受付中(`OPEN`)だけ | 本文は`{ deck: DeckSelection }`。更新後の`room`を返す |
+| `GET /api/rooms/{roomId}/deck` | ルームの参加者と観戦者 | カード一覧を含む`deck`を返す |
+
+```ts
+// 全員のルーム表示(room.deck)
+type OnlineRoomDeckSummary = {
+  presetId: string;
+  name: string;
+  description: string;
+  contentKey: string;
+};
+
+// GET /api/rooms/{roomId}/deck
+type OnlineRoomDeckDetails = OnlineRoomDeckSummary & {
+  cards: { cardDefinitionId: string; weight: number }[];
+};
+```
+
+- ルーム表示は定期的に取得されるため、カード一覧は含めない。`contentKey`は内容から
+  計算した値で、手元の値と違うときだけ一覧を取り直す。
+- 不正な`deck`は`INVALID_REQUEST`とし、ルームの作成や変更を行わない。
+  ホスト以外の変更は`HOST_REQUIRED`、開始後の変更は`ROOM_STARTED`とする。
+- `POST /api/rooms/join`が合言葉のルームを新しく作る場合は`official-standard`で始まる。
+- 招待制のルームでデッキが別の内容に変わると、ホスト以外の人間の`ready`を`false`に戻す。
+  合言葉のルームには準備完了がないため、何もしない。
+- デッキのない保存済みルームは`official-standard`として復元する。検証に失敗する
+  デッキを含む保存データは、他の不正なルームデータと同じく拒否する。

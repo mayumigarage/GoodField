@@ -1,3 +1,4 @@
+import type { DeckPreset } from "./deck-preset.ts";
 import type {
   AttackState,
   CardInstance,
@@ -184,6 +185,21 @@ export type GameCommandApiFailure = {
 export type GameCommandApiResponse =
   | GameCommandApiSuccess
   | GameCommandApiFailure;
+
+/**
+ * The deck in every online room view. The lobby polls that view, so the cards
+ * are fetched separately, only when `contentKey` differs from the known one.
+ */
+export type OnlineRoomDeckSummary = Pick<
+  DeckPreset,
+  "presetId" | "name" | "description"
+> & {
+  contentKey: string;
+};
+
+export type OnlineRoomDeckDetails =
+  & OnlineRoomDeckSummary
+  & Pick<DeckPreset, "cards">;
 
 export type MatchSyncRequest = {
   type: "SYNC_MATCH";

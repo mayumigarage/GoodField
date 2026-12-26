@@ -80,8 +80,6 @@ test("T-067 every official deck passes deck validation", () => {
 test("T-067 CPU matches finish with every official deck", () => {
   for (const deck of OFFICIAL_DECK_PRESETS) {
     for (const playerCount of [2, 4]) {
-      // Some seeds hit a known CPU/engine disagreement that predates decks
-      // (INVALID_CARD_SELECTION); these fixed seeds avoid it.
       const created = createMatch({
         matchId: `deck-${deck.presetId}-${playerCount}`,
         seed: `t067-d-${deck.presetId}-${playerCount}`,
