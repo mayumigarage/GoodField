@@ -30,6 +30,10 @@ export function hasUnknownKeys(
   );
 }
 
+/**
+ * Refuses negative zero: JSON can carry it in but writes it back as 0, so a
+ * stored copy would no longer equal the original.
+ */
 export function isIntegerBetween(
   value: unknown,
   minimum: number,
@@ -38,6 +42,7 @@ export function isIntegerBetween(
   return (
     typeof value === "number" &&
     Number.isInteger(value) &&
+    !Object.is(value, -0) &&
     value >= minimum &&
     value <= maximum
   );

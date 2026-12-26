@@ -98,13 +98,16 @@ function fnv1a(input: string): string {
   return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
+// A fixed locale, so that the same seed draws the same card on every server.
+const compareKeys = new Intl.Collator("en").compare;
+
 export function drawWeighted<T>(
   state: RngState,
   candidates: readonly WeightedCandidate<T>[],
   context: RandomContext,
   eventSequence: number
 ): RandomSelection<T> {
-  const normalized = [...candidates].sort((left, right) => left.key.localeCompare(right.key));
+  const normalized = [...candidates].sort((left, right) => compareKeys(left.key, right.key));
   if (normalized.length === 0) throw new Error("Cannot draw from an empty candidate set");
   if (new Set(normalized.map(({ key }) => key)).size !== normalized.length) {
     throw new Error("Candidate keys must be unique");
@@ -152,7 +155,7 @@ export function shuffleDeterministically<T>(
   context: RandomContext,
   eventSequence: number
 ): { values: T[]; state: RngState; audits: RandomEvent[] } {
-  const remaining = [...candidates].sort((left, right) => left.key.localeCompare(right.key));
+  const remaining = [...candidates].sort((left, right) => compareKeys(left.key, right.key));
   const values: T[] = [];
   const audits: RandomEvent[] = [];
   let nextState = state;

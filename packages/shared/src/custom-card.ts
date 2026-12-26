@@ -151,7 +151,7 @@ function oneOf<T>(values: readonly T[], value: unknown): T | undefined {
 
 function isRecovery(value: unknown): value is number {
   return (
-    value === 0 ||
+    isIntegerBetween(value, 0, 0) ||
     isIntegerBetween(value, MIN_CUSTOM_RECOVERY, MAX_CUSTOM_RECOVERY)
   );
 }
