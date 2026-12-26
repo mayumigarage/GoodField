@@ -135,6 +135,8 @@ type DeckSelection =
 ```
 
 - `deck`は省略でき、省略時は`official-standard`とする。
+- `endTimeThreshold`は`1`、`50`、`75`、`100`、`150`、`null`(終末なし)のどれかで、省略時は
+  `null`とする。修行の画面は常に`75`を送る。
 - 公式デッキは`official-standard`、`official-weapons`、`official-miracles`のIDだけを
   送る。カード内容は受け付けない。
 - 自作デッキは内容全体を`preset`で送る。形式と規則は`CARD_SCHEMA.md`の3～4章に従う。

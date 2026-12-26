@@ -3082,8 +3082,7 @@ export function renderBattleScreen(
   const modeName =
     links.modeLabel ??
     (view.matchMode === "TRAINING" ? "修行" : "オンライン対戦");
-  const displayedEndTimeAt =
-    view.endTimeAt ?? (view.matchMode === "TRAINING" ? 75 : null);
+  const displayedEndTimeAt = view.endTimeAt;
   const endTimeLabel =
     displayedEndTimeAt === null
       ? "終末なし"

@@ -3,7 +3,10 @@ import type {
   DeckPreset,
   DeckSelection
 } from "../../shared/src/deck-preset.ts";
-import type { GameCommand } from "../../shared/src/model.ts";
+import type {
+  EndTimeThreshold,
+  GameCommand
+} from "../../shared/src/model.ts";
 import type {
   GameCommandApiResponse,
   GameViewState,
@@ -116,6 +119,9 @@ async function responseJson(response: Response): Promise<unknown> {
   }
 }
 
+/** The end time every training match is played with, as its setup page says. */
+const TRAINING_END_TIME: EndTimeThreshold = 75;
+
 export function createLocalMatchTransport(
   fetcher: FetchLike = fetch
 ): LocalMatchTransport {
@@ -128,6 +134,7 @@ export function createLocalMatchTransport(
           displayName,
           cpuCount,
           mode: "TRAINING",
+          endTimeThreshold: TRAINING_END_TIME,
           deck
         })
       });
@@ -1136,7 +1143,7 @@ export function mountGoodFieldBrowserApp(
               )}
               <div class="gf-end-time">
                 <span>終末の時</span>
-                <strong>G.F.75</strong>
+                <strong>G.F.${TRAINING_END_TIME}</strong>
               </div>
               <button type="submit" class="gf-setup-submit">
                 戦いを始める

@@ -189,7 +189,13 @@ test("T-067 the client sends the selected deck", async () => {
   const deck = { kind: "OFFICIAL", presetId: "official-miracles" } as const;
   await transport.createMatch("Alice", 2, deck);
   assert.deepEqual(bodies, [
-    { displayName: "Alice", cpuCount: 2, mode: "TRAINING", deck }
+    {
+      displayName: "Alice",
+      cpuCount: 2,
+      mode: "TRAINING",
+      endTimeThreshold: 75,
+      deck
+    }
   ]);
 });
 
