@@ -4,9 +4,30 @@ import {
   NORMAL_GRANT_POOL,
   attackStandsAlone
 } from "./cards.ts";
+import {
+  checkCustomCards,
+  customCardDefinition,
+  findCardDefinition
+} from "./custom-card.ts";
+import type {
+  CustomCard,
+  CustomCardIssueCode,
+  CustomCardsCheck
+} from "./custom-card.ts";
+import {
+  hasUnknownKeys,
+  isDisplayName,
+  isIntegerBetween,
+  isPlainText,
+  isRecord,
+  ownValue
+} from "./input-checks.ts";
 import type { WeightedCandidate } from "./rng.ts";
 
+/** A deck of standard cards only. */
 export const DECK_PRESET_SCHEMA_VERSION = 1;
+/** A deck that also defines custom cards. */
+export const CUSTOM_DECK_PRESET_SCHEMA_VERSION = 2;
 export const STANDARD_DECK_PRESET_ID = "official-standard";
 export const MAX_DECK_NAME_LENGTH = 20;
 export const MAX_DECK_DESCRIPTION_LENGTH = 100;
@@ -14,15 +35,6 @@ export const MAX_DECK_CARD_WEIGHT = 100;
 
 const MAX_CARD_POOL_VERSION_LENGTH = 64;
 const PRESET_ID_PATTERN = /^[a-z0-9-]{1,40}$/u;
-/**
- * Control characters, lone surrogates that cannot be stored as UTF-8,
- * bidirectional controls that can disguise text, and line separators.
- */
-const FORBIDDEN_TEXT_PATTERN =
-  /[\p{Cc}\p{Cs}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/u;
-/** Anything but spaces, zero-width characters and the blank braille pattern. */
-const VISIBLE_CHARACTER_PATTERN =
-  /[^\p{White_Space}\p{Default_Ignorable_Code_Point}\p{Cf}\u2800]/u;
 const PRESET_KEYS = [
   "schemaVersion",
   "presetId",
@@ -31,6 +43,7 @@ const PRESET_KEYS = [
   "cardPoolVersion",
   "cards"
 ] as const;
+const CUSTOM_PRESET_KEYS = [...PRESET_KEYS, "customCards"] as const;
 const CARD_ENTRY_KEYS = ["cardDefinitionId", "weight"] as const;
 
 export type DeckCardEntry = {
@@ -38,14 +51,25 @@ export type DeckCardEntry = {
   weight: number;
 };
 
-export type DeckPreset = {
-  schemaVersion: typeof DECK_PRESET_SCHEMA_VERSION;
+type DeckPresetBase = {
   presetId: string;
   name: string;
   description: string;
   cardPoolVersion: string;
   cards: DeckCardEntry[];
 };
+
+export type StandardCardsDeckPreset = DeckPresetBase & {
+  schemaVersion: typeof DECK_PRESET_SCHEMA_VERSION;
+};
+
+export type CustomCardsDeckPreset = DeckPresetBase & {
+  schemaVersion: typeof CUSTOM_DECK_PRESET_SCHEMA_VERSION;
+  /** Cards missing from `cards` are drafts that are never granted. */
+  customCards: CustomCard[];
+};
+
+export type DeckPreset = StandardCardsDeckPreset | CustomCardsDeckPreset;
 
 export type DeckPresetValidation =
   | { ok: true; preset: DeckPreset }
@@ -66,9 +90,13 @@ export type DeckPresetIssueCode =
   | "ENTRY_UNKNOWN_FIELDS"
   | "ENTRY_CARD"
   | "ENTRY_DUPLICATED"
-  | "ENTRY_WEIGHT";
+  | "ENTRY_WEIGHT"
+  | CustomCardIssueCode;
 
-/** One broken rule. `index` is the position in `cards` for ENTRY_ codes. */
+/**
+ * One broken rule. `index` is the position in `cards` for ENTRY_ codes and in
+ * `customCards` for CUSTOM_ codes.
+ */
 export type DeckPresetIssue = {
   code: DeckPresetIssueCode;
   message: string;
@@ -79,7 +107,9 @@ const GRANTABLE_CARDS_BY_ID: ReadonlyMap<string, CardDefinition> = new Map(
   NORMAL_GRANT_POOL.map(({ key, value }) => [key, value])
 );
 
-function sortedCards(cards: readonly DeckCardEntry[]): DeckCardEntry[] {
+function sortedCards<T extends { cardDefinitionId: string }>(
+  cards: readonly T[]
+): T[] {
   return [...cards].sort((left, right) =>
     left.cardDefinitionId < right.cardDefinitionId
       ? -1
@@ -158,36 +188,9 @@ export function officialDeckPreset(presetId: string): DeckPreset | null {
   );
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function ownValue(record: Record<string, unknown>, key: string): unknown {
-  return Object.hasOwn(record, key) ? record[key] : undefined;
-}
-
-function hasUnknownKeys(
-  record: Record<string, unknown>,
-  allowed: readonly string[]
-): boolean {
-  return Reflect.ownKeys(record).some(
-    (key) => typeof key !== "string" || !allowed.includes(key)
-  );
-}
-
-function hasLengthBetween(
-  value: string,
-  minimum: number,
-  maximum: number
-): boolean {
-  // A code point is at most two UTF-16 units; this skips counting huge input.
-  if (value.length > maximum * 2) return false;
-  const length = [...value].length;
-  return length >= minimum && length <= maximum;
-}
-
 function validateCards(
   value: unknown,
+  customCategories: CustomCardsCheck["categories"],
   issues: DeckPresetIssue[]
 ): DeckCardEntry[] {
   if (!Array.isArray(value)) {
@@ -197,10 +200,11 @@ function validateCards(
     });
     return [];
   }
-  if (value.length < 1 || value.length > GRANTABLE_CARDS_BY_ID.size) {
+  const maximumCount = GRANTABLE_CARDS_BY_ID.size + customCategories.size;
+  if (value.length < 1 || value.length > maximumCount) {
     issues.push({
       code: "CARD_COUNT",
-      message: `cards must have 1 to ${GRANTABLE_CARDS_BY_ID.size} entries`
+      message: `cards must have 1 to ${maximumCount} entries`
     });
     return [];
   }
@@ -225,28 +229,31 @@ function validateCards(
       typeof cardDefinitionId === "string"
         ? GRANTABLE_CARDS_BY_ID.get(cardDefinitionId)
         : undefined;
-    if (!definition) {
+    const isCustom =
+      typeof cardDefinitionId === "string" &&
+      customCategories.has(cardDefinitionId);
+    if (typeof cardDefinitionId !== "string" || (!definition && !isCustom)) {
       report("ENTRY_CARD", ".cardDefinitionId is not a grantable card");
-    } else if (seenIds.has(definition.cardDefinitionId)) {
+    } else if (seenIds.has(cardDefinitionId)) {
       report("ENTRY_DUPLICATED", ".cardDefinitionId is duplicated");
     } else {
-      seenIds.add(definition.cardDefinitionId);
-      if (definition.category === "WEAPON" && attackStandsAlone(definition)) {
+      seenIds.add(cardDefinitionId);
+      if (
+        definition
+          ? definition.category === "WEAPON" && attackStandsAlone(definition)
+          // Every custom weapon has an attack, which stands alone.
+          : customCategories.get(cardDefinitionId) === "WEAPON"
+      ) {
         hasStandaloneWeapon = true;
       }
     }
-    if (
-      typeof weight !== "number" ||
-      !Number.isInteger(weight) ||
-      weight < 1 ||
-      weight > MAX_DECK_CARD_WEIGHT
-    ) {
+    if (!isIntegerBetween(weight, 1, MAX_DECK_CARD_WEIGHT)) {
       report(
         "ENTRY_WEIGHT",
         `.weight must be an integer from 1 to ${MAX_DECK_CARD_WEIGHT}`
       );
-    } else if (definition) {
-      cards.push({ cardDefinitionId: definition.cardDefinitionId, weight });
+    } else if (typeof cardDefinitionId === "string") {
+      cards.push({ cardDefinitionId, weight });
     }
   }
   if (!hasStandaloneWeapon) {
@@ -271,13 +278,15 @@ function checkDeckPreset(
     report("NOT_OBJECT", "deck preset must be an object");
     return { ok: false, issues };
   }
-  if (hasUnknownKeys(value, PRESET_KEYS)) {
+  const schemaVersion = ownValue(value, "schemaVersion");
+  const hasCustomCards = schemaVersion === CUSTOM_DECK_PRESET_SCHEMA_VERSION;
+  if (hasUnknownKeys(value, hasCustomCards ? CUSTOM_PRESET_KEYS : PRESET_KEYS)) {
     report("UNKNOWN_FIELDS", "deck preset has unknown fields");
   }
-  if (ownValue(value, "schemaVersion") !== DECK_PRESET_SCHEMA_VERSION) {
+  if (schemaVersion !== DECK_PRESET_SCHEMA_VERSION && !hasCustomCards) {
     report(
       "SCHEMA_VERSION",
-      `schemaVersion must be ${DECK_PRESET_SCHEMA_VERSION}`
+      `schemaVersion must be ${DECK_PRESET_SCHEMA_VERSION} or ${CUSTOM_DECK_PRESET_SCHEMA_VERSION}`
     );
   }
   const presetId = ownValue(value, "presetId");
@@ -292,52 +301,52 @@ function checkDeckPreset(
     );
   }
   const name = ownValue(value, "name");
-  if (
-    typeof name !== "string" ||
-    !hasLengthBetween(name, 1, MAX_DECK_NAME_LENGTH) ||
-    name.trim() !== name ||
-    FORBIDDEN_TEXT_PATTERN.test(name) ||
-    !VISIBLE_CHARACTER_PATTERN.test(name)
-  ) {
+  if (!isDisplayName(name, MAX_DECK_NAME_LENGTH)) {
     report(
       "NAME",
       `name must be 1 to ${MAX_DECK_NAME_LENGTH} characters with something visible and without surrounding spaces, control or bidirectional characters`
     );
   }
   const description = ownValue(value, "description");
-  if (
-    typeof description !== "string" ||
-    !hasLengthBetween(description, 0, MAX_DECK_DESCRIPTION_LENGTH) ||
-    FORBIDDEN_TEXT_PATTERN.test(description)
-  ) {
+  if (!isPlainText(description, 0, MAX_DECK_DESCRIPTION_LENGTH)) {
     report(
       "DESCRIPTION",
       `description must be at most ${MAX_DECK_DESCRIPTION_LENGTH} characters without control or bidirectional characters`
     );
   }
   const cardPoolVersion = ownValue(value, "cardPoolVersion");
-  if (
-    typeof cardPoolVersion !== "string" ||
-    !hasLengthBetween(cardPoolVersion, 1, MAX_CARD_POOL_VERSION_LENGTH) ||
-    FORBIDDEN_TEXT_PATTERN.test(cardPoolVersion)
-  ) {
+  if (!isPlainText(cardPoolVersion, 1, MAX_CARD_POOL_VERSION_LENGTH)) {
     report(
       "CARD_POOL_VERSION",
       `cardPoolVersion must be 1 to ${MAX_CARD_POOL_VERSION_LENGTH} characters without control or bidirectional characters`
     );
   }
-  const cards = validateCards(ownValue(value, "cards"), issues);
+  const custom = hasCustomCards
+    ? checkCustomCards(ownValue(value, "customCards"))
+    : null;
+  if (custom) issues.push(...custom.issues);
+  const cards = validateCards(
+    ownValue(value, "cards"),
+    custom?.categories ?? new Map(),
+    issues
+  );
   if (issues.length > 0) return { ok: false, issues };
+  const contents = {
+    presetId: presetId as string,
+    name: name as string,
+    description: description as string,
+    cardPoolVersion: cardPoolVersion as string,
+    cards: sortedCards(cards)
+  };
   return {
     ok: true,
-    preset: {
-      schemaVersion: DECK_PRESET_SCHEMA_VERSION,
-      presetId: presetId as string,
-      name: name as string,
-      description: description as string,
-      cardPoolVersion: cardPoolVersion as string,
-      cards: sortedCards(cards)
-    }
+    preset: custom
+      ? {
+          schemaVersion: CUSTOM_DECK_PRESET_SCHEMA_VERSION,
+          ...contents,
+          customCards: sortedCards(custom.cards)
+        }
+      : { schemaVersion: DECK_PRESET_SCHEMA_VERSION, ...contents }
   };
 }
 
@@ -415,12 +424,50 @@ export function resolveDeckSelection(value: unknown): DeckPresetValidation {
     : { ok: false, errors: ["deck presetId is not an official deck"] };
 }
 
+function customCardsOf(deck: DeckPreset): readonly CustomCard[] {
+  return deck.schemaVersion === CUSTOM_DECK_PRESET_SCHEMA_VERSION
+    ? deck.customCards
+    : [];
+}
+
+/** The definition of a card in a match that uses this deck. */
+export function deckCardDefinition(
+  deck: DeckPreset,
+  cardDefinitionId: string
+): CardDefinition | undefined {
+  return findCardDefinition(cardDefinitionId, customCardsOf(deck));
+}
+
+/**
+ * The custom cards that can be granted, as a field for public payloads that is
+ * absent when there are none.
+ */
+export function grantableCustomCards(
+  deck: DeckPreset
+): { customCards?: CustomCard[] } {
+  const grantableIds = new Set(
+    deck.cards.map(({ cardDefinitionId }) => cardDefinitionId)
+  );
+  const customCards = customCardsOf(deck)
+    .filter(({ cardDefinitionId }) => grantableIds.has(cardDefinitionId))
+    .map((card) => ({ ...card }));
+  return customCards.length > 0 ? { customCards } : {};
+}
+
 /** The candidates for every normal grant in a match that uses this deck. */
 export function deckGrantPool(
   deck: DeckPreset
 ): WeightedCandidate<CardDefinition>[] {
+  const customDefinitions = new Map(
+    customCardsOf(deck).map((card) => [
+      card.cardDefinitionId,
+      customCardDefinition(card)
+    ])
+  );
   return deck.cards.map(({ cardDefinitionId, weight }) => {
-    const definition = GRANTABLE_CARDS_BY_ID.get(cardDefinitionId);
+    const definition =
+      GRANTABLE_CARDS_BY_ID.get(cardDefinitionId) ??
+      customDefinitions.get(cardDefinitionId);
     if (!definition) {
       throw new Error(`Deck contains ungrantable card ${cardDefinitionId}`);
     }

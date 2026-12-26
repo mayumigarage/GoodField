@@ -11,6 +11,7 @@ import type {
 
 import {
   deckSelectionFor,
+  grantableCustomCards,
   resolveDeckSelection,
   STANDARD_DECK_PRESET,
   validateDeckPreset
@@ -43,7 +44,8 @@ import {
 } from "./runtime-match.ts";
 import {
   FixedWindowRateLimiter,
-  MAX_COMMAND_BODY_BYTES
+  MAX_COMMAND_BODY_BYTES,
+  MAX_DECK_BODY_BYTES
 } from "./security.ts";
 import type { RateLimiter } from "./security.ts";
 
@@ -1136,7 +1138,8 @@ export class OnlineRoomService {
     const room = this.#requireSessionRoom(session);
     return {
       ...this.#deckSummary(room),
-      cards: structuredClone(room.deck.cards)
+      cards: structuredClone(room.deck.cards),
+      ...grantableCustomCards(room.deck)
     };
   }
 
@@ -2053,6 +2056,8 @@ export function createOnlineRoomHttpHandler(
 ): OnlineRoomHttpHandler {
   const maxRequestBodyBytes =
     options.maxRequestBodyBytes ?? MAX_COMMAND_BODY_BYTES;
+  const maxDeckRequestBodyBytes =
+    options.maxRequestBodyBytes ?? MAX_DECK_BODY_BYTES;
   const rateLimiter =
     options.rateLimiter === undefined
       ? new FixedWindowRateLimiter({ limit: 30, windowMs: 10_000 })
@@ -2092,7 +2097,7 @@ export function createOnlineRoomHttpHandler(
           return;
         }
         const body = parseCreateOnlineRoomRequest(
-          await readJsonBody(request, maxRequestBodyBytes)
+          await readJsonBody(request, maxDeckRequestBodyBytes)
         );
         const requestId =
           request.headers["idempotency-key"] ?? body.requestId;
@@ -2437,7 +2442,7 @@ export function createOnlineRoomHttpHandler(
         return;
       }
       if (request.method === "POST" && route.action === "deck") {
-        const body = await readJsonBody(request, maxRequestBodyBytes);
+        const body = await readJsonBody(request, maxDeckRequestBodyBytes);
         if (!isRecord(body) || !hasOnlyKeys(body, ["deck"])) {
           throw new OnlineRoomError(
             "INVALID_REQUEST",

@@ -29,7 +29,7 @@ import { RealtimeMatchHub } from "./realtime.ts";
 import {
   FixedWindowRateLimiter,
   isSafeIdentifier,
-  MAX_COMMAND_BODY_BYTES
+  MAX_DECK_BODY_BYTES
 } from "./security.ts";
 import type { RateLimiter } from "./security.ts";
 import {
@@ -714,7 +714,7 @@ export function createRuntimeMatchHttpHandler(
   options: RuntimeMatchHttpHandlerOptions = {}
 ): RuntimeMatchHttpHandler {
   const maxRequestBodyBytes =
-    options.maxRequestBodyBytes ?? MAX_COMMAND_BODY_BYTES;
+    options.maxRequestBodyBytes ?? MAX_DECK_BODY_BYTES;
   if (
     !Number.isSafeInteger(maxRequestBodyBytes) ||
     maxRequestBodyBytes < 1

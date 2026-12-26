@@ -3,7 +3,9 @@ import {
   NORMAL_GRANT_POOL
 } from "../../shared/src/cards.ts";
 import type { CardCategory } from "../../shared/src/card-types.ts";
+import type { CustomCard } from "../../shared/src/custom-card.ts";
 import {
+  CUSTOM_DECK_PRESET_SCHEMA_VERSION,
   DECK_PRESET_SCHEMA_VERSION,
   deckPresetIssues,
   MAX_DECK_CARD_WEIGHT,
@@ -66,6 +68,8 @@ export type DeckDraft = {
   weights: DeckWeights;
   /** The copied deck, or the saved contents when editing an own deck. */
   sourceWeights: ReadonlyMap<string, number>;
+  /** Kept as they are, because this editor cannot change them yet. */
+  customCards: readonly CustomCard[];
 };
 
 export type DeckCategoryAction = "CLEAR" | "RESTORE" | "DOUBLE";
@@ -87,6 +91,12 @@ function deckWeights(deck: DeckPreset): Map<string, number> {
   return new Map(
     deck.cards.map(({ cardDefinitionId, weight }) => [cardDefinitionId, weight])
   );
+}
+
+function deckCustomCards(deck: DeckPreset): readonly CustomCard[] {
+  return deck.schemaVersion === CUSTOM_DECK_PRESET_SCHEMA_VERSION
+    ? deck.customCards
+    : [];
 }
 
 /** A name for a copy that fits the limit and is not taken yet. */
@@ -114,7 +124,8 @@ export function newDeckDraft(
     name: copiedDeckName(source.name, takenNames),
     description: source.description,
     weights,
-    sourceWeights: weights
+    sourceWeights: weights,
+    customCards: deckCustomCards(source)
   };
 }
 
@@ -125,7 +136,8 @@ export function editDeckDraft(deck: DeckPreset): DeckDraft {
     name: deck.name,
     description: deck.description,
     weights,
-    sourceWeights: weights
+    sourceWeights: weights,
+    customCards: deckCustomCards(deck)
   };
 }
 
@@ -171,8 +183,7 @@ export function applyCategoryAction(
 }
 
 export function deckFromDraft(draft: DeckDraft, presetId: string): DeckPreset {
-  return {
-    schemaVersion: DECK_PRESET_SCHEMA_VERSION,
+  const contents = {
     presetId,
     name: draft.name.trim(),
     description: draft.description.trim(),
@@ -181,6 +192,13 @@ export function deckFromDraft(draft: DeckDraft, presetId: string): DeckPreset {
       weight ? [{ cardDefinitionId, weight }] : []
     )
   };
+  return draft.customCards.length > 0
+    ? {
+        schemaVersion: CUSTOM_DECK_PRESET_SCHEMA_VERSION,
+        ...contents,
+        customCards: [...draft.customCards]
+      }
+    : { schemaVersion: DECK_PRESET_SCHEMA_VERSION, ...contents };
 }
 
 export function draftProblems(draft: DeckDraft): DeckDraftProblems {

@@ -1,4 +1,6 @@
 export const MAX_COMMAND_BODY_BYTES = 16 * 1024;
+/** For requests that carry a deck, which can define custom cards. */
+export const MAX_DECK_BODY_BYTES = 24 * 1024;
 export const MAX_IDENTIFIER_LENGTH = 128;
 export const MAX_COMMAND_REFERENCE_COUNT = 64;
 export const MAX_REALTIME_REQUEST_BYTES = 4 * 1024;

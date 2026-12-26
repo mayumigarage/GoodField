@@ -1,3 +1,4 @@
+import type { CustomCard } from "./custom-card.ts";
 import type { DeckPreset } from "./deck-preset.ts";
 import type {
   AttackState,
@@ -140,6 +141,11 @@ export type PendingTradeView = {
 export type GameViewState = {
   matchId: string;
   matchMode: MatchState["mode"];
+  /**
+   * The custom cards that can be granted in this match, equal for all viewers.
+   * Absent when there are none.
+   */
+  customCards?: CustomCard[];
   revision: number;
   phase: GamePhase;
   gfCount: number;
@@ -199,7 +205,9 @@ export type OnlineRoomDeckSummary = Pick<
 
 export type OnlineRoomDeckDetails =
   & OnlineRoomDeckSummary
-  & Pick<DeckPreset, "cards">;
+  & Pick<DeckPreset, "cards">
+  /** The custom cards listed in `cards`; absent when there are none. */
+  & { customCards?: CustomCard[] };
 
 export type MatchSyncRequest = {
   type: "SYNC_MATCH";

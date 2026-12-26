@@ -18,7 +18,7 @@
     "lint": "node scripts/lint.mjs",
     "test": "node --test tests/*.test.ts",
     "test:load": "node --test tests/t044-load-resilience.test.ts",
-    "test:online": "node --test tests/t054-online-session.test.ts tests/t055-online-room.test.ts tests/t055-online-http.test.ts tests/t056-durable-store.test.ts tests/t057-online-lobby.test.ts tests/t058-multibrowser.test.ts tests/t059-production-boundary.test.ts tests/t060-online-load.test.ts tests/t069-online-decks.test.ts tests/t070-user-decks.test.ts",
+    "test:online": "node --test tests/t054-online-session.test.ts tests/t055-online-room.test.ts tests/t055-online-http.test.ts tests/t056-durable-store.test.ts tests/t057-online-lobby.test.ts tests/t058-multibrowser.test.ts tests/t059-production-boundary.test.ts tests/t060-online-load.test.ts tests/t069-online-decks.test.ts tests/t070-user-decks.test.ts tests/t071-custom-cards.test.ts",
     "check": "npm run check:generated && npm run typecheck && npm run lint && npm test && npm run test:smoke",
     "release:check": "npm run check && node scripts/release-check.mjs",
     "online:check": "npm run check && npm run test:online && node scripts/online-release-check.mjs"

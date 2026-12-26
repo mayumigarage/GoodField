@@ -7,6 +7,15 @@ import type {
   CardTextCatalog
 } from "../../shared/src/card-types.ts";
 import {
+  MAX_CUSTOM_CARD_NAME_LENGTH,
+  MAX_CUSTOM_CARD_POWER,
+  MAX_CUSTOM_CARDS,
+  MAX_CUSTOM_EQUIPMENT_PRICE,
+  MAX_CUSTOM_GOODS_PRICE,
+  MAX_CUSTOM_RECOVERY,
+  MIN_CUSTOM_RECOVERY
+} from "../../shared/src/custom-card.ts";
+import {
   MAX_DECK_CARD_WEIGHT,
   MAX_DECK_DESCRIPTION_LENGTH,
   MAX_DECK_NAME_LENGTH,
@@ -111,5 +120,34 @@ export const DECK_ISSUE_TEXT: Readonly<Record<DeckPresetIssueCode, string>> = {
   ENTRY_CARD: "デッキに入れられないカードです。",
   ENTRY_DUPLICATED: "同じカードが2回以上あります。",
   ENTRY_WEIGHT:
-    `重みは1～${MAX_DECK_CARD_WEIGHT}の整数にしてください。`
+    `重みは1～${MAX_DECK_CARD_WEIGHT}の整数にしてください。`,
+  CUSTOM_CARDS_NOT_ARRAY: "自作カードの一覧がありません。",
+  CUSTOM_CARD_COUNT: `自作カードは1～${MAX_CUSTOM_CARDS}枚にしてください。`,
+  CUSTOM_NOT_OBJECT: "データが正しくありません。",
+  CUSTOM_UNKNOWN_FIELDS: "使えない項目が含まれています。",
+  CUSTOM_ID: "カードのIDが正しくありません。",
+  CUSTOM_ID_DUPLICATED: "同じIDのカードが2枚以上あります。",
+  CUSTOM_NAME:
+    `カード名は1～${MAX_CUSTOM_CARD_NAME_LENGTH}文字で入力してください。` +
+    "見えない文字だけの名前や特殊な制御文字は使えません。",
+  CUSTOM_NAME_DUPLICATED: "同じ名前の自作カードがあります。",
+  CUSTOM_NAME_STANDARD: "標準のカードと同じ名前は使えません。",
+  CUSTOM_CATEGORY: "種類は武器、防具、雑貨から選んでください。",
+  CUSTOM_ELEMENT: "この種類のカードには使えない属性です。",
+  CUSTOM_PRICE:
+    `価格は1～${MAX_CUSTOM_EQUIPMENT_PRICE}` +
+    `（雑貨は1～${MAX_CUSTOM_GOODS_PRICE}）の整数にしてください。`,
+  CUSTOM_ATTACK: `攻撃は1～${MAX_CUSTOM_CARD_POWER}の整数にしてください。`,
+  CUSTOM_ADDITIVE: "追加攻撃の指定が正しくありません。",
+  CUSTOM_HIT_RATE: "命中率は25、50、75、100から選んでください。",
+  CUSTOM_CALAMITY: "災いの指定が正しくありません。",
+  CUSTOM_ADDITIVE_EFFECTS:
+    "追加攻撃の武器には命中率と災いを付けられません。",
+  CUSTOM_DEFENSE: `防御は1～${MAX_CUSTOM_CARD_POWER}の整数にしてください。`,
+  CUSTOM_HP:
+    `HP回復は0か${MIN_CUSTOM_RECOVERY}～${MAX_CUSTOM_RECOVERY}の整数にしてください。`,
+  CUSTOM_MP:
+    `MP回復は0か${MIN_CUSTOM_RECOVERY}～${MAX_CUSTOM_RECOVERY}の整数にしてください。`,
+  CUSTOM_CURE: "災いの解除の指定が正しくありません。",
+  CUSTOM_NO_EFFECT: "雑貨には効果を1つ以上付けてください。"
 };

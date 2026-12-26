@@ -192,7 +192,9 @@ export function importDeckText(
   const errors = (version ? [version] : issues).map(({ code, index }) =>
     index === undefined
       ? DECK_ISSUE_TEXT[code]
-      : `カード一覧の${index + 1}番目：${DECK_ISSUE_TEXT[code]}`
+      : `${
+          code.startsWith("CUSTOM_") ? "自作カード" : "カード一覧"
+        }の${index + 1}番目：${DECK_ISSUE_TEXT[code]}`
   );
   return {
     ok: false,

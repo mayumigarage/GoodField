@@ -1,8 +1,9 @@
 import type { CardDefinition, Element } from "../../shared/src/card-types.ts";
+import { instructionsOfKind } from "../../shared/src/cards.ts";
 import {
-  CARD_DEFINITIONS_BY_ID,
-  instructionsOfKind
-} from "../../shared/src/cards.ts";
+  deckCardDefinition,
+  grantableCustomCards
+} from "../../shared/src/deck-preset.ts";
 import type {
   CardInstance,
   DomainEvent,
@@ -28,8 +29,11 @@ import {
   reactionEffectFor
 } from "./engine.ts";
 
-function definitionFor(card: CardInstance): CardDefinition {
-  const definition = CARD_DEFINITIONS_BY_ID.get(card.cardDefinitionId);
+function matchCardDefinition(
+  state: MatchState,
+  card: CardInstance
+): CardDefinition {
+  const definition = deckCardDefinition(state.deck, card.cardDefinitionId);
   if (!definition) throw new Error(`Missing definition ${card.cardDefinitionId}`);
   return definition;
 }
@@ -101,10 +105,6 @@ export function projectDomainEvent(
     };
   }
   return structuredClone(event);
-}
-
-function discardable(card: CardInstance): boolean {
-  return isDiscardableDefinition(definitionFor(card));
 }
 
 function composesWithPrimaryAttack(definition: CardDefinition): boolean {
@@ -180,6 +180,8 @@ export function legalActionsFor(
   const player = state.players[playerId];
   if (!player?.alive || state.phase === "MATCH_ENDED") return [];
   const actions: LegalActionView[] = [];
+  const definitionFor = (card: CardInstance): CardDefinition =>
+    matchCardDefinition(state, card);
 
   if (
     state.phase === "TRADE_CONFIRMATION" &&
@@ -271,7 +273,12 @@ export function legalActionsFor(
         )
         .map((card) => {
           const definition = definitionFor(card);
-          const defense = instructionsOfKind(definition, "DEFENSE")[0];
+          // A disguised card is worth what its visible face says, or the
+          // number would give the dream away. Both have the same element.
+          const defense = instructionsOfKind(
+            definitionFor(visibleOwnCard(card)),
+            "DEFENSE"
+          )[0];
           return [
             card.instanceId,
             defense &&
@@ -282,7 +289,7 @@ export function legalActionsFor(
         })
     );
     const learnedDefinition = (cardDefinitionId: string) =>
-      CARD_DEFINITIONS_BY_ID.get(cardDefinitionId);
+      deckCardDefinition(state.deck, cardDefinitionId);
     const defenseLearnedMiracleIds = player.learnedMiracles
       .filter((miracle) =>
         learnedCanReact(
@@ -363,7 +370,10 @@ export function legalActionsFor(
     .map(({ instanceId }) => instanceId);
   const additiveLearnedMiracleIds = player.learnedMiracles
     .filter((miracle) => {
-      const definition = CARD_DEFINITIONS_BY_ID.get(miracle.cardDefinitionId);
+      const definition = deckCardDefinition(
+        state.deck,
+        miracle.cardDefinitionId
+      );
       return (
         definition !== undefined &&
         composesWithPrimaryAttack(definition) &&
@@ -472,7 +482,10 @@ export function legalActionsFor(
     }
   }
   for (const miracle of player.learnedMiracles) {
-    const definition = CARD_DEFINITIONS_BY_ID.get(miracle.cardDefinitionId);
+    const definition = deckCardDefinition(
+      state.deck,
+      miracle.cardDefinitionId
+    );
     const attack = definition
       ? instructionsOfKind(definition, "ATTACK")[0]
       : undefined;
@@ -534,7 +547,7 @@ export function legalActionsFor(
     });
   } else {
     const cardInstanceIds = player.hand
-      .filter(discardable)
+      .filter((card) => isDiscardableDefinition(definitionFor(card)))
       .map(({ instanceId }) => instanceId);
     if (cardInstanceIds.length > 0) {
       actions.push({ type: "DISCARD", cardInstanceIds });
@@ -626,6 +639,7 @@ export function projectGameView(
   return {
     matchId: state.matchId,
     matchMode: state.mode,
+    ...grantableCustomCards(state.deck),
     revision: state.revision,
     phase: state.phase,
     gfCount: state.gfCount,

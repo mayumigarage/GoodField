@@ -6,7 +6,6 @@ import type {
   SpecialEffectOperation
 } from "../../shared/src/card-types.ts";
 import {
-  CARD_DEFINITIONS_BY_ID,
   CARD_POOL_VERSION,
   DEMON_GRANT_POOL,
   STANDARD_CARD_DEFINITIONS,
@@ -15,6 +14,7 @@ import {
 } from "../../shared/src/cards.ts";
 import {
   STANDARD_DECK_PRESET,
+  deckCardDefinition,
   deckGrantPool,
   validateDeckPreset
 } from "../../shared/src/deck-preset.ts";
@@ -1313,7 +1313,10 @@ function getCard(
     (card) => card.instanceId === instanceId
   );
   if (!instance) return null;
-  const definition = CARD_DEFINITIONS_BY_ID.get(instance.cardDefinitionId);
+  const definition = deckCardDefinition(
+    state.deck,
+    instance.cardDefinitionId
+  );
   if (!definition) throw new Error(`Unknown card definition ${instance.cardDefinitionId}`);
   return { instance, definition };
 }
@@ -1347,7 +1350,10 @@ export function canPray(state: MatchState, playerId: string): boolean {
   const player = state.players[playerId];
   if (!player) return false;
   return !player.hand.some((instance) => {
-    const definition = CARD_DEFINITIONS_BY_ID.get(instance.cardDefinitionId);
+    const definition = deckCardDefinition(
+      state.deck,
+      instance.cardDefinitionId
+    );
     return (
       definition?.category === "WEAPON" &&
       primaryAttackAmount(definition, player.mp) !== null
@@ -2387,7 +2393,10 @@ function resolvePendingAttackDamage(
   if (amount > 0) {
     const sourceDefinitions = pending.attack.sourceCardDefinitionIds.map(
       (cardDefinitionId) => {
-        const definition = CARD_DEFINITIONS_BY_ID.get(cardDefinitionId);
+        const definition = deckCardDefinition(
+          context.state.deck,
+          cardDefinitionId
+        );
         if (!definition) {
           throw new Error(`Unknown attack source ${cardDefinitionId}`);
         }
@@ -2646,7 +2655,10 @@ function resolveDeferredTargetedCardEffect(
   const targetPlayerId = pending.attack.targetPlayerId;
 
   if (effect.kind === "DIRECT") {
-    const definition = CARD_DEFINITIONS_BY_ID.get(effect.definitionId);
+    const definition = deckCardDefinition(
+      context.state.deck,
+      effect.definitionId
+    );
     if (!definition) {
       throw new Error(`Unknown deferred card definition ${effect.definitionId}`);
     }
@@ -2659,7 +2671,10 @@ function resolveDeferredTargetedCardEffect(
     if (maybeEndMatch(context)) return;
   } else if (effect.kind === "COUNTER") {
     const definitions = effect.definitionIds.map((definitionId) => {
-      const definition = CARD_DEFINITIONS_BY_ID.get(definitionId);
+      const definition = deckCardDefinition(
+        context.state.deck,
+        definitionId
+      );
       if (!definition) {
         throw new Error(`Unknown counter definition ${definitionId}`);
       }
@@ -2771,7 +2786,10 @@ function resolveDeferredTargetedCardEffect(
         context.state.eventSequence + 1
       )
     );
-    const definition = CARD_DEFINITIONS_BY_ID.get(offered.cardDefinitionId);
+    const definition = deckCardDefinition(
+      context.state.deck,
+      offered.cardDefinitionId
+    );
     if (!definition) {
       throw new Error(`Unknown card definition ${offered.cardDefinitionId}`);
     }
@@ -3350,7 +3368,10 @@ function automaticActionCandidates(
   if (!player?.alive) return [];
   const candidates: AutomaticActionCandidate[] = [];
   for (const card of player.hand) {
-    const definition = CARD_DEFINITIONS_BY_ID.get(card.cardDefinitionId);
+    const definition = deckCardDefinition(
+      state.deck,
+      card.cardDefinitionId
+    );
     if (!definition) continue;
     if (
       canDeclareAttack(definition) &&
@@ -3393,7 +3414,10 @@ function automaticActionCandidates(
     }
   }
   for (const miracle of player.learnedMiracles) {
-    const definition = CARD_DEFINITIONS_BY_ID.get(miracle.cardDefinitionId);
+    const definition = deckCardDefinition(
+      state.deck,
+      miracle.cardDefinitionId
+    );
     if (!definition || (definition.mpCost ?? 0) > player.mp) continue;
     const source: ActionSource = {
       definition,
@@ -4440,7 +4464,10 @@ function handleDeclareAction(
     ...learnedMiracles
       .filter((miracle) => miracle !== undefined)
       .map((miracle) => {
-        const definition = CARD_DEFINITIONS_BY_ID.get(miracle.cardDefinitionId);
+        const definition = deckCardDefinition(
+          context.state.deck,
+          miracle.cardDefinitionId
+        );
         if (!definition) {
           throw new Error(`Unknown miracle definition ${miracle.cardDefinitionId}`);
         }
@@ -4800,7 +4827,10 @@ function handleReaction(
   const learnedDefinitions = learnedMiracles
     .filter((miracle) => miracle !== undefined)
     .map((miracle) => {
-      const definition = CARD_DEFINITIONS_BY_ID.get(miracle.cardDefinitionId);
+      const definition = deckCardDefinition(
+        context.state.deck,
+        miracle.cardDefinitionId
+      );
       if (!definition) {
         throw new Error(`Unknown miracle definition ${miracle.cardDefinitionId}`);
       }

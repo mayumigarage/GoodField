@@ -108,6 +108,13 @@ type RealtimeFullSnapshot = {
 `HAND_REDRAWN`（`playerId`, `cardCount`）で通知し、除去・授与されたカードは本人向けイベントだけで送る
 （偽装中のカードは除去時も偽カードIDのまま）。シード、PRNG状態、乱数監査ログ、
 処理済みコマンド、内部保留キューはリアルタイムペイロードへ含めない。
+防御要求の`defenseValueByCardInstanceId`も、偽装中のカードは偽カードの守備値を送る。
+
+`GameViewState.customCards?: CustomCard[]`は、その試合で授与される自作カードの定義で、
+形式は`CARD_SCHEMA.md`の8章に従う。全参加者と観戦者に同じ内容を送る公開情報であり、
+誰が持っているかは含まない。自作カードがない試合では項目自体を省く。`cards`に入っていない
+下書きは含めない。クライアントは`custom-`で始まるIDをこの一覧だけで解決し、別の試合の
+定義を使わない。20件で最大約4.6KBになる。
 
 ## 7. 状態復元
 
@@ -134,8 +141,11 @@ type DeckSelection =
   `presetId`は`user-`で始まるものだけを受け付け、公式デッキを名乗る内容は拒否する。
 - 未知の`kind`、未知のID、未定義の項目は`INVALID_REQUEST`(HTTP 400)とし、
   試合を作成しない。
-- 要求の本文は他と同じく16KBまでとする。最大のデッキ(全237件、重み100、名前などを
-  すべて`\u`形式で送った場合)でも、ルーム作成で約14.8KBに収まる。
+- 自作カードを含むデッキは`preset`の`schemaVersion`を`2`とし、`customCards`を付ける。
+- デッキを受け取る3つの要求(`POST /api/matches`、`POST /api/rooms`、
+  `POST /api/rooms/{roomId}/deck`)の本文は24KBまでとする。最大のデッキ(標準237件と
+  自作20件、重み100、名前などをすべて`\u`形式で送った場合)でも、ルーム作成で約22.3KBに
+  収まる。コマンドなど他の要求は16KBのままとする。上限を超えた要求はHTTP 413とする。
 
 ### オンラインルームのデッキ
 
@@ -158,6 +168,7 @@ type OnlineRoomDeckSummary = {
 // GET /api/rooms/{roomId}/deck
 type OnlineRoomDeckDetails = OnlineRoomDeckSummary & {
   cards: { cardDefinitionId: string; weight: number }[];
+  customCards?: CustomCard[]; // cardsにある自作カードの定義。なければ省く
 };
 ```
 

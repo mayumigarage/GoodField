@@ -72,12 +72,17 @@ import {
   STANDARD_DECK_PRESET,
   validateDeckPreset
 } from "../packages/shared/src/deck-preset.ts";
-import type { DeckPreset } from "../packages/shared/src/deck-preset.ts";
+import type {
+  DeckPreset,
+  StandardCardsDeckPreset
+} from "../packages/shared/src/deck-preset.ts";
 
 const NOW = "2026-12-27T00:00:00.000Z";
 const HOSTILE_NAME = `"><img src=x>'`;
 
-function userDeck(overrides: Partial<DeckPreset> = {}): DeckPreset {
+function userDeck(
+  overrides: Partial<StandardCardsDeckPreset> = {}
+): StandardCardsDeckPreset {
   return {
     schemaVersion: 1,
     presetId: "user-3f2a9c",
@@ -316,7 +321,7 @@ test("T-070 the largest valid deck fits every request", async (context) => {
 });
 
 test("T-070 names and descriptions cannot hide or reorder text", () => {
-  const accepts = (overrides: Partial<DeckPreset>): boolean =>
+  const accepts = (overrides: Partial<StandardCardsDeckPreset>): boolean =>
     validateDeckPreset(userDeck(overrides)).ok;
   for (const character of [
     "\u061c", "\u200e", "\u200f", "\u202a", "\u202b", "\u202c", "\u202d",
@@ -424,7 +429,7 @@ test("T-070 damaged storage never breaks loading", () => {
     assert.deepEqual(loadUserDecks(memoryStorage(text)).decks, []);
   }
   const good = userDeck();
-  const newer = { schemaVersion: 2, presetId: "user-newer" };
+  const newer = { schemaVersion: 3, presetId: "user-newer" };
   const storage = memoryStorage(JSON.stringify([
     null,
     1,
@@ -539,7 +544,7 @@ test("T-070 bad imports are refused with Japanese reasons", () => {
   }
   assert.equal(({} as Record<string, unknown>).polluted, undefined);
   assert.deepEqual(
-    errorsOf(json.replace('"schemaVersion":1', '"schemaVersion":2,"x":1')),
+    errorsOf(json.replace('"schemaVersion":1', '"schemaVersion":3,"x":1')),
     ["このデッキの形式には対応していません。"]
   );
   const many = errorsOf(JSON.stringify({

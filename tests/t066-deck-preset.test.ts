@@ -37,7 +37,10 @@ import {
   officialDeckPreset,
   validateDeckPreset
 } from "../packages/shared/src/deck-preset.ts";
-import type { DeckPreset } from "../packages/shared/src/deck-preset.ts";
+import type {
+  DeckPreset,
+  StandardCardsDeckPreset
+} from "../packages/shared/src/deck-preset.ts";
 import type {
   CreateMatchInput,
   MatchState
@@ -51,7 +54,9 @@ const SMALL_DECK_IDS = [
   "buy"
 ];
 
-function preset(overrides: Partial<DeckPreset> = {}): DeckPreset {
+function preset(
+  overrides: Partial<StandardCardsDeckPreset> = {}
+): StandardCardsDeckPreset {
   return {
     schemaVersion: 1,
     presetId: "user-3f2a9c",
@@ -185,7 +190,7 @@ test("T-066 rejects malformed preset fields", () => {
     /unknown fields/u
   );
   rejectedBecause(Object.create(preset()), /schemaVersion/u);
-  for (const schemaVersion of [0, 2, "1", null]) {
+  for (const schemaVersion of [0, 3, "1", null]) {
     rejectedBecause({ ...preset(), schemaVersion }, /schemaVersion/u);
   }
   for (const presetId of [
