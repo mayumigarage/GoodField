@@ -56,11 +56,7 @@ export type CustomEffectRules = {
   alivePlayers(state: MatchState): PlayerState[];
   isEnemy(actor: PlayerState, target: PlayerState): boolean;
   isDecided(state: MatchState): boolean;
-  deadlineFor(
-    state: MatchState,
-    playerId: string,
-    occurredAt: string
-  ): string | null;
+  deadlineFor(context: EngineContext, playerId: string): string | null;
   resolveHpZero(
     context: EngineContext,
     playerId: string,
@@ -676,11 +672,7 @@ function requestAnswer(
     reactionId,
     attackId,
     playerId: targetId,
-    inputDeadlineAt: rules.deadlineFor(
-      context.state,
-      targetId,
-      context.occurredAt
-    )
+    inputDeadlineAt: rules.deadlineFor(context, targetId)
   });
 }
 
@@ -868,11 +860,7 @@ export function answerCustomEffect(
     reactionId,
     attackId,
     playerId: otherId,
-    inputDeadlineAt: rules.deadlineFor(
-      context.state,
-      otherId,
-      context.occurredAt
-    )
+    inputDeadlineAt: rules.deadlineFor(context, otherId)
   });
   return null;
 }

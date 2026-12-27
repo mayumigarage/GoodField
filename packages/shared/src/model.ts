@@ -279,6 +279,28 @@ export type PhenomenonAutomaticState = {
   nextActionIndex: number;
 };
 
+/** Events that the screens receive, and so play, as one batch. */
+export type PresentationClockBatch = {
+  occurredAt: string;
+  startsAt: string;
+  plainMs: number;
+  /** How many steps of custom effects last this many milliseconds. */
+  effectSteps: Record<string, number>;
+};
+
+/** The server's estimate of what the screens of an online match still show. */
+export type PresentationClock = {
+  /** When the slowest screen has shown everything so far. */
+  endsAt: string;
+  /**
+   * CPU turns at this moment come before anybody can connect. Players join
+   * with a snapshot that replays only a few events.
+   */
+  openedAt?: string;
+  /** The CPU commands of one moment, to which more can still be added. */
+  batch?: PresentationClockBatch;
+};
+
 export type MatchState = {
   matchId: string;
   rulesetVersion: string;
@@ -309,6 +331,8 @@ export type MatchState = {
   defeatedThisTurn: string[];
   /** Absent unless custom effects are being applied. */
   customEffectRun?: CustomEffectRun;
+  /** Only in online matches; matches saved before it existed lack it. */
+  presentationClock?: PresentationClock;
 };
 
 export type PlayerSetup = {

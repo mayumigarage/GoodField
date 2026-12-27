@@ -49,8 +49,10 @@ import type {
   MatchResult,
   MatchState,
   PlayerState,
+  PresentationClock,
   ResolvedDefense
 } from "../../shared/src/model.ts";
+import { advancePresentationEstimate } from "../../shared/src/presentation-timing.ts";
 import {
   createRng,
   drawWeighted,
@@ -79,6 +81,8 @@ export type EngineContext = {
   state: MatchState;
   events: DomainEvent[];
   occurredAt: string;
+  /** Absent while the match is created: nobody is connected yet. */
+  command?: { stateBefore: MatchState; authority: Controller };
 };
 
 const PUBLIC_VISIBILITY: EventVisibility = { scope: "PUBLIC" };
@@ -165,13 +169,58 @@ const INPUT_THINK_MS = 50_000;
 /**
  * Extra time the server tolerates so the client can start the visible
  * countdown after attack/defense animations finish (see client ui-machine).
+ * Longer animations extend it, up to a limit that no real match should reach.
  */
 const INPUT_ANIMATION_GRACE_MS = 15_000;
+const MAX_INPUT_ANIMATION_GRACE_MS = 5 * 60_000;
 
-function deadlineFor(
+/** The earlier events that decide how long the answer to an input plays. */
+function presentationLeadEvents(state: MatchState): DomainEvent[] {
+  const pending = state.pendingAction;
+  const metadata = {
+    eventSeq: state.eventSequence,
+    revision: state.revision,
+    occurredAt: "",
+    visibility: PUBLIC_VISIBILITY
+  };
+  if (pending?.kind === "TRADE_CONFIRMATION") {
+    return [
+      {
+        ...metadata,
+        type: "ACTION_DECLARED",
+        playerId: pending.actorId,
+        actionType: "DECLARE_BUY",
+        targetPlayerId: pending.targetPlayerId
+      }
+    ];
+  }
+  if (pending?.kind === "ATTACK") {
+    const { kind: _kind, ...attack } = pending;
+    return [{ ...metadata, type: "ATTACK_CREATED", ...attack }];
+  }
+  return [];
+}
+
+/** The clock after the events so far, or null where there is no deadline. */
+function presentationClockAfter(
+  context: EngineContext
+): PresentationClock | null {
+  const { command, events, occurredAt, state } = context;
+  if (state.mode !== "ONLINE") return null;
+  if (!command) return { endsAt: occurredAt, openedAt: occurredAt };
+  return advancePresentationEstimate(command.stateBefore.presentationClock, {
+    events,
+    leadEvents: presentationLeadEvents(command.stateBefore),
+    occurredAt,
+    byCpu: command.authority === "CPU"
+  });
+}
+
+function deadlineAfter(
   state: MatchState,
   playerId: string,
-  occurredAt: string
+  occurredAt: string,
+  presentationEndsAt: string | undefined
 ): string | null {
   if (
     state.mode === "TRAINING" ||
@@ -185,7 +234,27 @@ function deadlineFor(
       : null;
   const thinkMs =
     deferred?.kind === "CUSTOM_EFFECT" ? deferred.inputThinkMs : INPUT_THINK_MS;
-  return new Date(Date.parse(occurredAt) + thinkMs + INPUT_ANIMATION_GRACE_MS).toISOString();
+  const occurredAtMs = Date.parse(occurredAt);
+  const animationMs = Date.parse(presentationEndsAt ?? "") - occurredAtMs;
+  const graceMs = Number.isFinite(animationMs)
+    ? Math.min(
+        MAX_INPUT_ANIMATION_GRACE_MS,
+        Math.max(INPUT_ANIMATION_GRACE_MS, animationMs)
+      )
+    : INPUT_ANIMATION_GRACE_MS;
+  return new Date(occurredAtMs + thinkMs + graceMs).toISOString();
+}
+
+/** The deadline of an input requested after the events so far. */
+function deadlineFor(context: EngineContext, playerId: string): string | null {
+  // Nothing has to be estimated for a CPU.
+  if (context.state.players[playerId]?.controller !== "HUMAN") return null;
+  return deadlineAfter(
+    context.state,
+    playerId,
+    context.occurredAt,
+    presentationClockAfter(context)?.endsAt
+  );
 }
 
 function eventWithMetadata(
@@ -752,7 +821,12 @@ export function applyEvent(state: MatchState, event: DomainEvent): MatchState {
       ) {
         return {
           ...next,
-          inputDeadlineAt: deadlineFor(next, event.playerId, event.occurredAt)
+          inputDeadlineAt: deadlineAfter(
+            next,
+            event.playerId,
+            event.occurredAt,
+            next.presentationClock?.endsAt
+          )
         };
       }
       return next;
@@ -1249,9 +1323,16 @@ export function createMatch(
   emit(context, {
     type: "ACTION_REQUESTED",
     playerId: firstPlayerId,
-    inputDeadlineAt: deadlineFor(context.state, firstPlayerId, occurredAt)
+    inputDeadlineAt: deadlineFor(context, firstPlayerId)
   });
-  return { state: context.state, events: context.events };
+  const presentationClock = presentationClockAfter(context);
+  return {
+    state: {
+      ...context.state,
+      ...(presentationClock ? { presentationClock } : {})
+    },
+    events: context.events
+  };
 }
 
 function stableStringify(value: unknown): string {
@@ -1559,11 +1640,7 @@ function openNextTurnOrEnd(context: EngineContext): void {
   emit(context, {
     type: "ACTION_REQUESTED",
     playerId: nextPlayerId,
-    inputDeadlineAt: deadlineFor(
-      context.state,
-      nextPlayerId,
-      context.occurredAt
-    )
+    inputDeadlineAt: deadlineFor(context, nextPlayerId)
   });
 }
 
@@ -2259,11 +2336,7 @@ function startTargetedCardReaction(
     reactionId,
     attackId,
     playerId: options.targetPlayerId,
-    inputDeadlineAt: deadlineFor(
-      context.state,
-      options.targetPlayerId,
-      context.occurredAt
-    )
+    inputDeadlineAt: deadlineFor(context, options.targetPlayerId)
   });
 }
 
@@ -2385,11 +2458,7 @@ function startAttackSeriesStep(
           reactionId,
           attackId,
           playerId: targetPlayerId,
-          inputDeadlineAt: deadlineFor(
-            context.state,
-            targetPlayerId,
-            context.occurredAt
-          )
+          inputDeadlineAt: deadlineFor(context, targetPlayerId)
         });
         return true;
       }
@@ -2932,11 +3001,7 @@ function resolveDeferredTargetedCardEffect(
       dreamRevealed: offered.dreamDisguiseCardDefinitionId !== null,
       price,
       canAfford,
-      inputDeadlineAt: deadlineFor(
-        context.state,
-        actionOwnerId,
-        context.occurredAt
-      )
+      inputDeadlineAt: deadlineFor(context, actionOwnerId)
     });
     if (!canAfford) {
       emit(context, {
@@ -5595,11 +5660,7 @@ function handleReaction(
       reactionId: nextReactionId,
       attackId: pending.attack.attackId,
       playerId: redirectedTargetPlayerId,
-      inputDeadlineAt: deadlineFor(
-        context.state,
-        redirectedTargetPlayerId,
-        context.occurredAt
-      )
+      inputDeadlineAt: deadlineFor(context, redirectedTargetPlayerId)
     });
     return null;
   }
@@ -5676,7 +5737,12 @@ export function handleCommand(
     occurredAt
   );
   if (validationError) return validationError;
-  const context: EngineContext = { state, events: [], occurredAt };
+  const context: EngineContext = {
+    state,
+    events: [],
+    occurredAt,
+    command: { stateBefore: state, authority }
+  };
   let commandError: CommandFailure | null;
   switch (command.type) {
     case "PRAY":
@@ -5711,8 +5777,10 @@ export function handleCommand(
       commandError = fail(state, "INVALID_PHASE", "Unsupported command");
   }
   if (commandError) return commandError;
+  const presentationClock = presentationClockAfter(context);
   const finalState: MatchState = {
     ...context.state,
+    ...(presentationClock ? { presentationClock } : {}),
     processedCommands: {
       ...context.state.processedCommands,
       [command.commandId]: {

@@ -161,6 +161,31 @@ test("T-092 the button is offered only for exchanges between CPUs", () => {
   );
 });
 
+test("T-092 the end of a turn alone neither offers nor hides the button", () => {
+  const turnEnd = (eventSeq: number, turnActorId: string): DomainEvent[] => [
+    {
+      ...base,
+      eventSeq,
+      type: "POST_TURN_AUTOMATIC_EFFECTS_STARTED",
+      turnActorId,
+      guardianPlayerIds: []
+    },
+    {
+      ...base,
+      eventSeq: eventSeq + 1,
+      type: "POST_TURN_AUTOMATIC_EFFECTS_COMPLETED",
+      turnActorId
+    }
+  ];
+  assert.equal(offersFastForward(queue(turnEnd(1, "cpu1"))), false);
+  const followedBy = (target: string) =>
+    offersFastForward(
+      queue([...turnEnd(1, "cpu1"), ...exchange(3, "cpu2", target)])
+    );
+  assert.equal(followedBy("cpu1"), true);
+  assert.equal(followedBy("me"), false);
+});
+
 test("T-092 nothing is shortened until the button is pressed", () => {
   const events = exchange(1, "cpu1", "cpu2");
   const { shown } = play(queue(events));
