@@ -157,6 +157,11 @@ function actionPoints(
       return given(10);
     case "DISMISS_GUARDIAN":
       return given(-5);
+    case "ADD_LASTING": {
+      const points =
+        action.value * action.turns * RESOURCE_POINTS[action.resource];
+      return given(action.direction === "GAIN" ? points : -points);
+    }
   }
 }
 

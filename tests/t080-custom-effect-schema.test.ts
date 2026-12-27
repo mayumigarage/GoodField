@@ -182,6 +182,12 @@ test("T-080 every action and amount is accepted", () => {
       }
       actions.push({ kind: "STEAL_RESOURCE", resource, amount });
     }
+    for (const direction of CUSTOM_EFFECT_DIRECTIONS) {
+      actions.push(
+        { kind: "ADD_LASTING", resource, direction, value: 1, turns: 1 },
+        { kind: "ADD_LASTING", resource, direction, value: 10, turns: 5 }
+      );
+    }
   }
   for (const calamity of CUSTOM_EFFECT_CALAMITIES) {
     actions.push({ kind: "ADD_CALAMITY", calamity });

@@ -5,6 +5,7 @@ import type {
   CustomEffectQuestion,
   DomainEvent
 } from "../../shared/src/model.ts";
+import type { LastingEffect } from "../../shared/src/lasting-effect.ts";
 import type { GameViewState } from "../../shared/src/protocol.ts";
 import { CALAMITY_LABELS, cardText, findCustomCard } from "./card-view.ts";
 import { isDefensePenalty } from "./sound-effects.ts";
@@ -116,6 +117,8 @@ export function isCustomEffectOutcome(
     case "GUARDIAN_DEPARTED":
     case "HAND_LIMIT_DISCARD":
       return true;
+    case "LASTING_EFFECTS_CHANGED":
+      return event.reason !== "TURN";
     default:
       return false;
   }
@@ -162,9 +165,18 @@ function outcomeText(event: DomainEvent, view: OutcomeNames): string {
       return "守護神が去った";
     case "HAND_LIMIT_DISCARD":
       return "手札が満杯で1枚破棄";
+    case "LASTING_EFFECTS_CHANGED":
+      return event.added
+        ? `続く効果 ${lastingEffectText(event.added)}`
+        : "続く効果が消えた";
     default:
       return "";
   }
+}
+
+/** A lasting effect in a few characters, such as HP+5（あと3回）. */
+export function lastingEffectText(effect: LastingEffect): string {
+  return `${effect.resource === "MONEY" ? "¥" : effect.resource}${effect.direction === "GAIN" ? "+" : "-"}${effect.value}（あと${effect.turns}回）`;
 }
 
 /** One line per player with everything that changed at once. */

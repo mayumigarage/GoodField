@@ -229,9 +229,11 @@ function boardAfter(board: ShownBoard, event: DomainEvent): ShownBoard {
     case "REVIVAL_RESOLVED":
       return withPlayer(board, event.playerId, () => ({ hp: event.hpAfter }));
     case "PLAYER_ASCENDED":
-      return withPlayer(board, event.playerId, () =>
-        event.reason === "HP_ZERO" ? { alive: false, hp: 0 } : { alive: false }
-      );
+      return withPlayer(board, event.playerId, () => ({
+        alive: false,
+        lastingEffects: [],
+        ...(event.reason === "HP_ZERO" ? { hp: 0 } : {})
+      }));
     case "CALAMITY_APPLIED":
       return withPlayer(board, event.playerId, (player) => {
         const calamities = { ...player.calamities };
@@ -257,6 +259,10 @@ function boardAfter(board: ShownBoard, event: DomainEvent): ShownBoard {
         for (const calamity of event.calamities) delete calamities[calamity];
         return { calamities };
       });
+    case "LASTING_EFFECTS_CHANGED":
+      return withPlayer(board, event.playerId, () => ({
+        lastingEffects: event.lastingEffects
+      }));
     case "GUARDIAN_ASSIGNED":
       return withPlayer(board, event.playerId, () => ({
         guardian: event.guardian
@@ -345,8 +351,12 @@ export function viewAtPresentation(
       const player = shown.get(latest.playerId);
       if (!player) return latest;
       const { hp, mp, money, alive, calamities, guardian } = player;
+      const { lastingEffects: _latest, ...kept } = latest;
       return {
-        ...latest,
+        ...kept,
+        ...(player.lastingEffects?.length
+          ? { lastingEffects: player.lastingEffects }
+          : {}),
         hp,
         mp,
         money,

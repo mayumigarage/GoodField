@@ -20,6 +20,7 @@ import {
   MAX_CUSTOM_EFFECT_CONDITIONS,
   MAX_CUSTOM_EFFECTS
 } from "../../shared/src/custom-effect.ts";
+import { LASTING_EFFECT_RANGES } from "../../shared/src/lasting-effect.ts";
 import {
   MAX_DECK_CARD_WEIGHT,
   MAX_DECK_DESCRIPTION_LENGTH,
@@ -270,6 +271,8 @@ export const DECK_ISSUE_TEXT: Readonly<Record<DeckPresetIssueCode, string>> = {
   CUSTOM_ACTION_CALAMITY: "災いを選んでください。",
   CUSTOM_ACTION_SCOPE: "払う災いの範囲を選んでください。",
   CUSTOM_ACTION_CARD_COUNT: `個数は整数で、${CARD_COUNT_TEXT}にしてください。`,
+  CUSTOM_ACTION_LASTING_VALUE: `続く効果の量は${rangeText(LASTING_EFFECT_RANGES.value)}の整数にしてください。`,
+  CUSTOM_ACTION_LASTING_TURNS: `続く効果の回数は${rangeText(LASTING_EFFECT_RANGES.turns)}の整数にしてください。`,
   CUSTOM_AMOUNT_NOT_OBJECT: "量のデータが正しくありません。",
   CUSTOM_AMOUNT_UNKNOWN_FIELDS: "量に使えない項目が含まれています。",
   CUSTOM_AMOUNT_BASE: "量の基準を選んでください。",

@@ -65,6 +65,9 @@ function publicPlayer(
     alive: player.alive,
     calamities: { ...player.calamities },
     guardian: player.guardian ? { ...player.guardian } : null,
+    ...(player.lastingEffects
+      ? { lastingEffects: player.lastingEffects.map((effect) => ({ ...effect })) }
+      : {}),
     handCount: player.hand.length,
     learnedMiracleCount: player.learnedMiracles.length,
     lastMiracleCardDefinitionId: player.lastMiracleCardDefinitionId ?? null

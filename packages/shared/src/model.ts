@@ -1,3 +1,4 @@
+import type { LastingEffect } from "./lasting-effect.ts";
 import type { Calamity, Element } from "./card-types.ts";
 import type { DeckPreset } from "./deck-preset.ts";
 import type { RandomEvent, RngState } from "./rng.ts";
@@ -76,6 +77,8 @@ export type PlayerState = {
   lastMiracleCardDefinitionId?: string | null;
   calamities: CalamityState;
   guardian: GuardianState | null;
+  /** Absent without any (docs/CARD_SCHEMA.md 9.11). Public. */
+  lastingEffects?: LastingEffect[];
   disconnected: boolean;
 };
 
@@ -423,7 +426,17 @@ export type DomainEvent =
         | "CALAMITY"
         | "GUARDIAN"
         | "DEMON"
-        | "PHENOMENON";
+        | "PHENOMENON"
+        | "LASTING";
+    })
+  | (DomainEventBase & {
+      type: "LASTING_EFFECTS_CHANGED";
+      playerId: string;
+      /** Everything the player carries afterwards. */
+      lastingEffects: LastingEffect[];
+      /** TURN is the count of a turn end, which needs no notice. */
+      reason: "ADDED" | "TURN" | "REMOVED";
+      added?: LastingEffect;
     })
   | (DomainEventBase & {
       type: "RESOURCES_EXCHANGED";

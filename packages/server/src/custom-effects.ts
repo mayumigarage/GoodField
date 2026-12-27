@@ -14,6 +14,12 @@ import type {
   CustomEffectWhen
 } from "../../shared/src/custom-effect.ts";
 import { deckCardDefinition } from "../../shared/src/deck-preset.ts";
+import {
+  LASTING_EFFECT_ORDER,
+  LASTING_EFFECT_RANGES,
+  sameLastingKind
+} from "../../shared/src/lasting-effect.ts";
+import type { LastingEffect } from "../../shared/src/lasting-effect.ts";
 import { MAX_HAND_SIZE, clampResource } from "../../shared/src/model.ts";
 import type {
   CustomEffectAnswer,
@@ -81,6 +87,11 @@ export type CustomEffectRules = {
   discardCards(context: EngineContext, playerId: string, count: number): void;
   forgetMiracles(context: EngineContext, playerId: string, count: number): void;
   assignGuardian(context: EngineContext, playerId: string): void;
+  addLastingEffect(
+    context: EngineContext,
+    playerId: string,
+    effect: Omit<LastingEffect, "waits">
+  ): void;
   applyBasicRecovery(
     context: EngineContext,
     ownerId: string,
@@ -167,7 +178,8 @@ function isWelcome(action: CustomEffectAction): boolean {
     (action.kind === "CHANGE_RESOURCE" && action.direction === "GAIN") ||
     action.kind === "REMOVE_CALAMITIES" ||
     action.kind === "GRANT_CARDS" ||
-    action.kind === "ASSIGN_GUARDIAN"
+    action.kind === "ASSIGN_GUARDIAN" ||
+    (action.kind === "ADD_LASTING" && action.direction === "GAIN")
   );
 }
 
@@ -549,6 +561,16 @@ function applyAction(
     case "ASSIGN_GUARDIAN":
       rules.assignGuardian(context, receiverId);
       return;
+    case "ADD_LASTING": {
+      const { resource, direction, value, turns } = action;
+      rules.addLastingEffect(context, receiverId, {
+        resource,
+        direction,
+        value,
+        turns
+      });
+      return;
+    }
     case "DISMISS_GUARDIAN": {
       const { guardian } = player(context, receiverId);
       if (guardian) {
@@ -865,8 +887,33 @@ export function answerCustomEffect(
   return null;
 }
 
+function assertStoredLastingEffects(state: MatchState): void {
+  const within = (value: unknown, range: { min: number; max: number }) =>
+    Number.isInteger(value) &&
+    (value as number) >= range.min &&
+    (value as number) <= range.max;
+  for (const { lastingEffects } of Object.values(state.players)) {
+    if (lastingEffects === undefined) continue;
+    const valid =
+      Array.isArray(lastingEffects) &&
+      lastingEffects.every(
+        (effect) =>
+          LASTING_EFFECT_ORDER.some((kind) => sameLastingKind(kind, effect)) &&
+          within(effect.value, LASTING_EFFECT_RANGES.value) &&
+          within(effect.turns, LASTING_EFFECT_RANGES.turns)
+      ) &&
+      lastingEffects.every(
+        (effect, index) =>
+          lastingEffects.findIndex((other) => sameLastingKind(other, effect)) ===
+          index
+      );
+    if (!valid) throw new Error("Stored lasting effects are incompatible");
+  }
+}
+
 /** Refuses a stored match whose unfinished custom effects cannot continue. */
 export function assertStoredCustomEffects(state: MatchState): void {
+  assertStoredLastingEffects(state);
   const run = state.customEffectRun;
   const pending =
     state.pendingAction?.kind === "ATTACK" ? state.pendingAction : null;

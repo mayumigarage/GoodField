@@ -76,6 +76,7 @@ export type PlayerPublicView = Pick<
   | "alive"
   | "calamities"
   | "guardian"
+  | "lastingEffects"
 > & {
   seatIndex: number;
   /** 0-based position in the match turn order (absent in legacy views). */

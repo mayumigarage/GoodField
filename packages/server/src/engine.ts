@@ -72,6 +72,14 @@ import {
   defenseEffectSteps,
   startCustomEffects
 } from "./custom-effects.ts";
+import {
+  LASTING_EFFECT_ORDER,
+  lastingEffectsAfterCureAll,
+  mergeLastingEffect,
+  newLastingEffect,
+  sameLastingKind
+} from "../../shared/src/lasting-effect.ts";
+import type { LastingEffect } from "../../shared/src/lasting-effect.ts";
 import type {
   CustomEffectRules,
   FinishedCustomEffects
@@ -528,6 +536,10 @@ export function applyEvent(state: MatchState, event: DomainEvent): MatchState {
           ])
         )
       };
+    case "LASTING_EFFECTS_CHANGED":
+      return replacePlayer(next, event.playerId, (player) =>
+        withLastingEffects(player, event.lastingEffects)
+      );
     case "GUARDIAN_ASSIGNED":
       return replacePlayer(next, event.playerId, (player) => ({
         ...player,
@@ -709,7 +721,7 @@ export function applyEvent(state: MatchState, event: DomainEvent): MatchState {
       return next;
     case "PLAYER_ASCENDED":
       next = replacePlayer(next, event.playerId, (player) => ({
-        ...player,
+        ...withLastingEffects(player, []),
         alive: false,
         hp: event.reason === "HP_ZERO" ? 0 : player.hp
       }));
@@ -3092,6 +3104,7 @@ const CUSTOM_EFFECT_RULES: CustomEffectRules = {
     removeRandomArtifacts(context, playerId, count, "CARD_EFFECT"),
   forgetMiracles: removeRandomLearnedMiracles,
   assignGuardian: assignRandomGuardian,
+  addLastingEffect,
   applyBasicRecovery: resolveDirectInstructions
 };
 
@@ -3423,6 +3436,94 @@ function applyCalamityEffect(
   worsenDisease(context, playerId, currentDisease);
 }
 
+function withLastingEffects(
+  player: PlayerState,
+  effects: readonly LastingEffect[]
+): PlayerState {
+  const { lastingEffects: _replaced, ...rest } = player;
+  return effects.length === 0
+    ? rest
+    : { ...rest, lastingEffects: effects.map((effect) => ({ ...effect })) };
+}
+
+function addLastingEffect(
+  context: EngineContext,
+  playerId: string,
+  added: Omit<LastingEffect, "waits">
+): void {
+  const player = context.state.players[playerId];
+  if (!player?.alive) return;
+  const effect = newLastingEffect(
+    added,
+    context.state.turnOrder[context.state.turnCursor] === playerId
+  );
+  const lastingEffects = mergeLastingEffect(
+    player.lastingEffects ?? [],
+    effect
+  );
+  if (lastingEffects === null) return;
+  emit(context, {
+    type: "LASTING_EFFECTS_CHANGED",
+    playerId,
+    lastingEffects,
+    reason: "ADDED",
+    added: effect
+  });
+}
+
+/** Each kind acts once, after the disease of the player whose turn ends. */
+function resolveTurnEndLastingEffects(
+  context: EngineContext,
+  playerId: string
+): void {
+  for (const kind of LASTING_EFFECT_ORDER) {
+    const player = context.state.players[playerId];
+    if (!player?.alive) return;
+    const held = player.lastingEffects ?? [];
+    const effect = held.find((candidate) => sameLastingKind(candidate, kind));
+    if (!effect) continue;
+    const { waits, ...counted } = effect;
+    const turns = waits ? effect.turns : effect.turns - 1;
+    emit(context, {
+      type: "LASTING_EFFECTS_CHANGED",
+      playerId,
+      lastingEffects: held.flatMap((candidate) =>
+        candidate !== effect
+          ? [candidate]
+          : turns > 0
+            ? [{ ...counted, turns }]
+            : []
+      ),
+      reason: "TURN"
+    });
+    if (waits) continue;
+    const current =
+      effect.resource === "HP"
+        ? player.hp
+        : effect.resource === "MP"
+          ? player.mp
+          : player.money;
+    const delta =
+      effect.direction === "GAIN"
+        ? effect.value
+        : -Math.min(effect.value, current);
+    if (delta === 0) continue;
+    emit(context, {
+      type: "RESOURCE_CHANGED",
+      playerId,
+      resource: effect.resource,
+      delta,
+      valueAfter: clampResource(current + delta),
+      reason: "LASTING"
+    });
+    if (effect.resource === "HP" && delta < 0) {
+      // Like a disease: a sun amulet revives, the ascension bow stays.
+      resolveHpZero(context, playerId);
+      maybeDepartGuardianAfterHpLoss(context, playerId, -delta);
+    }
+  }
+}
+
 function resolveTurnEndDisease(
   context: EngineContext,
   playerId: string
@@ -3485,6 +3586,16 @@ function removeCalamities(
   );
   if (calamities.length > 0) {
     emit(context, { type: "CALAMITIES_REMOVED", playerId, calamities });
+  }
+  const held = player.lastingEffects ?? [];
+  const kept = lastingEffectsAfterCureAll(held);
+  if (scope === "ALL" && kept.length < held.length) {
+    emit(context, {
+      type: "LASTING_EFFECTS_CHANGED",
+      playerId,
+      lastingEffects: kept,
+      reason: "REMOVED"
+    });
   }
 }
 
@@ -4528,6 +4639,7 @@ function continuePostTurnAutomaticEffects(context: EngineContext): void {
 
     const turnActorId = automatic.turnActorId;
     resolveTurnEndDisease(context, turnActorId);
+    resolveTurnEndLastingEffects(context, turnActorId);
     emit(context, {
       type: "POST_TURN_AUTOMATIC_EFFECTS_COMPLETED",
       turnActorId

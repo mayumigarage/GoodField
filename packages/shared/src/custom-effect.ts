@@ -11,6 +11,7 @@ import {
   isRecord,
   ownValue
 } from "./input-checks.ts";
+import { LASTING_EFFECT_RANGES } from "./lasting-effect.ts";
 
 export const MAX_CUSTOM_EFFECTS = 3;
 export const MAX_CUSTOM_EFFECT_CONDITIONS = 2;
@@ -106,7 +107,8 @@ export const CUSTOM_EFFECT_ACTION_KINDS = [
   "GRANT_CARDS",
   "FORGET_MIRACLES",
   "ASSIGN_GUARDIAN",
-  "DISMISS_GUARDIAN"
+  "DISMISS_GUARDIAN",
+  "ADD_LASTING"
 ] as const;
 export type CustomEffectActionKind =
   (typeof CUSTOM_EFFECT_ACTION_KINDS)[number];
@@ -196,7 +198,14 @@ export type CustomEffectAction =
         | "FORGET_MIRACLES";
       count: number;
     }
-  | { kind: "ASSIGN_GUARDIAN" | "DISMISS_GUARDIAN" };
+  | { kind: "ASSIGN_GUARDIAN" | "DISMISS_GUARDIAN" }
+  | {
+      kind: "ADD_LASTING";
+      resource: Resource;
+      direction: (typeof CUSTOM_EFFECT_DIRECTIONS)[number];
+      value: number;
+      turns: number;
+    };
 
 export type CustomEffect = {
   when: CustomEffectWhen;
@@ -244,6 +253,8 @@ export type CustomEffectIssueCode =
   | "CUSTOM_ACTION_CALAMITY"
   | "CUSTOM_ACTION_SCOPE"
   | "CUSTOM_ACTION_CARD_COUNT"
+  | "CUSTOM_ACTION_LASTING_VALUE"
+  | "CUSTOM_ACTION_LASTING_TURNS"
   | "CUSTOM_AMOUNT_NOT_OBJECT"
   | "CUSTOM_AMOUNT_UNKNOWN_FIELDS"
   | "CUSTOM_AMOUNT_BASE"
@@ -530,7 +541,8 @@ const ACTION_KEYS: Readonly<
   GRANT_CARDS: ["kind", "count"],
   FORGET_MIRACLES: ["kind", "count"],
   ASSIGN_GUARDIAN: ["kind"],
-  DISMISS_GUARDIAN: ["kind"]
+  DISMISS_GUARDIAN: ["kind"],
+  ADD_LASTING: ["kind", "resource", "direction", "value", "turns"]
 };
 
 function checkAction(
@@ -576,25 +588,46 @@ function checkAction(
     const result = checkAmount(ownValue(value, "amount"), when, fail);
     return result as CustomEffectAmount;
   };
+  const direction = (): (typeof CUSTOM_EFFECT_DIRECTIONS)[number] => {
+    const result = oneOf(
+      CUSTOM_EFFECT_DIRECTIONS,
+      ownValue(value, "direction")
+    );
+    if (result === undefined) {
+      fail("CUSTOM_ACTION_DIRECTION", ".direction must be GAIN or LOSE");
+    }
+    return result!;
+  };
+  const lasting = (
+    key: "value" | "turns",
+    code: "CUSTOM_ACTION_LASTING_VALUE" | "CUSTOM_ACTION_LASTING_TURNS"
+  ): number => {
+    const range = LASTING_EFFECT_RANGES[key];
+    const result = ownValue(value, key);
+    if (!within(result, range)) {
+      fail(code, `.${key} must be an integer from ${range.min} to ${range.max}`);
+    }
+    return result as number;
+  };
   let action: CustomEffectAction;
   switch (kind) {
-    case "CHANGE_RESOURCE": {
-      const changed = resource();
-      const direction = oneOf(
-        CUSTOM_EFFECT_DIRECTIONS,
-        ownValue(value, "direction")
-      );
-      if (direction === undefined) {
-        fail("CUSTOM_ACTION_DIRECTION", ".direction must be GAIN or LOSE");
-      }
+    case "CHANGE_RESOURCE":
       action = {
         kind,
-        resource: changed,
-        direction: direction!,
+        resource: resource(),
+        direction: direction(),
         amount: amount()
       };
       break;
-    }
+    case "ADD_LASTING":
+      action = {
+        kind,
+        resource: resource(),
+        direction: direction(),
+        value: lasting("value", "CUSTOM_ACTION_LASTING_VALUE"),
+        turns: lasting("turns", "CUSTOM_ACTION_LASTING_TURNS")
+      };
+      break;
     case "STEAL_RESOURCE":
       action = { kind, resource: resource(), amount: amount() };
       break;
@@ -885,6 +918,8 @@ function actionText(
       return `${subject}に無作為な守護神が宿る`;
     case "DISMISS_GUARDIAN":
       return `${subject}の守護神が去る`;
+    case "ADD_LASTING":
+      return `${subject}の番の終わりに${RESOURCE_TEXTS[action.resource]}${action.direction === "GAIN" ? "+" : "-"}${action.value}（${action.turns}回）`;
   }
 }
 

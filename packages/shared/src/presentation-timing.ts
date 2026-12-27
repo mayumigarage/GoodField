@@ -261,6 +261,8 @@ export function isCustomEffectOutcome(
     case "GUARDIAN_DEPARTED":
     case "HAND_LIMIT_DISCARD":
       return true;
+    case "LASTING_EFFECTS_CHANGED":
+      return event.reason !== "TURN";
     default:
       return false;
   }
@@ -609,7 +611,8 @@ export function presentationStepsForEvent(
 const UNPICTURED_OUTCOMES: ReadonlySet<DomainEvent["type"]> = new Set([
   "ARTIFACT_REMOVED",
   "LEARNED_MIRACLE_REMOVED",
-  "CARD_TRANSFERRED"
+  "CARD_TRANSFERRED",
+  "LASTING_EFFECTS_CHANGED"
 ]);
 
 function outcomeListStep(

@@ -102,6 +102,7 @@ import {
   customEffectQuestionOf,
   customEffectSourceOf,
   isCustomEffectOutcome,
+  lastingEffectText,
   latestCustomEffect,
   outcomeLines,
   outcomePlayerId,
@@ -274,6 +275,32 @@ function renderStatusPills(player: PlayerPublicView): string {
     .join("");
 }
 
+/**
+ * The fog keeps a player from seeing what enemies carry; everything is public
+ * in the view itself.
+ */
+function hidesLastingEffects(
+  view: GameViewState,
+  player: PlayerPublicView
+): boolean {
+  const viewer = view.players.find(
+    ({ playerId }) => playerId === view.self?.playerId
+  );
+  return viewer?.calamities.FOG === true && viewer.playerId !== player.playerId;
+}
+
+function renderLastingEffects(
+  view: GameViewState,
+  player: PlayerPublicView
+): string {
+  const effects = player.lastingEffects ?? [];
+  if (effects.length === 0 || hidesLastingEffects(view, player)) return "";
+  return `<ul class="gf-player__lasting" aria-label="続く効果">${effects.map(
+    (effect) =>
+      `<li data-direction="${effect.direction}">${escapeHtml(lastingEffectText(effect))}</li>`
+  ).join("")}</ul>`;
+}
+
 function renderNameCalamities(player: PlayerPublicView): string {
   const active = (Object.keys(player.calamities) as Calamity[]).filter(
     (calamity) => player.calamities[calamity] === true
@@ -405,6 +432,7 @@ function renderPlayer(
         <p class="gf-player__counts">
           手札 ${player.handCount}枚 ・ 奇跡 ${player.learnedMiracleCount}
         </p>
+        ${renderLastingEffects(view, player)}
         ${
           targetCandidateIds.includes(player.playerId)
             ? `<button
@@ -3151,6 +3179,8 @@ function presentationCopy(
               ? "病の効果"
               : event.reason === "CARD_EFFECT"
                 ? "カードの効果"
+                : event.reason === "LASTING"
+                  ? "続く効果"
                 : "リソース変化";
       return {
         eyebrow: reasonLabel,
@@ -4942,6 +4972,35 @@ export const BATTLE_SCREEN_STYLES = `
   display: flex;
   gap: 0.3rem;
   flex-wrap: wrap;
+}
+
+.gf-player__lasting {
+  position: absolute;
+  z-index: 2;
+  inset: auto 2px 1px 2px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1px 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  pointer-events: none;
+}
+
+.gf-player__lasting li {
+  padding: 0 4px;
+  border-radius: 999px;
+  color: #ffffff;
+  background: #2f7d4f;
+  font-size: clamp(7px, 1cqi, 11px);
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.gf-player__lasting li[data-direction="LOSE"] {
+  background: #8a3b5c;
 }
 
 .gf-status-pill {

@@ -25,6 +25,7 @@ import {
   MAX_CUSTOM_EFFECT_CONDITIONS,
   MAX_CUSTOM_EFFECTS
 } from "../../shared/src/custom-effect.ts";
+import { LASTING_EFFECT_RANGES } from "../../shared/src/lasting-effect.ts";
 import type {
   CustomEffect,
   CustomEffectWhen,
@@ -63,6 +64,7 @@ export type ActionForm = {
   calamity: string;
   scope: string;
   count: string;
+  turns: string;
 };
 export type EffectForm = {
   when: string;
@@ -77,6 +79,7 @@ export type EffectPath = string;
 export type EffectControl =
   | "when"
   | "target"
+  | "turns"
   | keyof ConditionForm
   | keyof ActionForm;
 export type EffectCommand =
@@ -108,7 +111,8 @@ const DEFAULT_ACTION: ActionForm = {
   percent: "100",
   calamity: "FOG",
   scope: "MILD",
-  count: "1"
+  count: "1",
+  turns: "3"
 };
 
 /** Null for text that is not a whole number, which no rule accepts. */
@@ -153,6 +157,14 @@ function actionInput(form: ActionForm): Record<string, unknown> {
     case "ASSIGN_GUARDIAN":
     case "DISMISS_GUARDIAN":
       return { kind };
+    case "ADD_LASTING":
+      return {
+        kind,
+        resource,
+        direction: form.direction,
+        value: wholeNumber(form.value),
+        turns: wholeNumber(form.turns)
+      };
     default:
       return { kind, count: wholeNumber(form.count) };
   }
@@ -382,6 +394,8 @@ const ISSUE_CONTROLS: Readonly<
   CUSTOM_ACTION_CALAMITY: "calamity",
   CUSTOM_ACTION_SCOPE: "scope",
   CUSTOM_ACTION_CARD_COUNT: "count",
+  CUSTOM_ACTION_LASTING_VALUE: "value",
+  CUSTOM_ACTION_LASTING_TURNS: "turns",
   CUSTOM_AMOUNT_NOT_OBJECT: "base",
   CUSTOM_AMOUNT_UNKNOWN_FIELDS: "base",
   CUSTOM_AMOUNT_BASE: "base",
@@ -441,7 +455,8 @@ const ACTION_LABELS: Readonly<Record<CustomEffectActionKind, string>> = {
   GRANT_CARDS: "神器を授ける",
   FORGET_MIRACLES: "奇跡を忘れさせる",
   ASSIGN_GUARDIAN: "守護神を付ける",
-  DISMISS_GUARDIAN: "守護神を去らせる"
+  DISMISS_GUARDIAN: "守護神を去らせる",
+  ADD_LASTING: "続く効果を付ける"
 };
 const BASE_LABELS = {
   FIXED: "決まった数",
@@ -747,6 +762,23 @@ function renderAction(
           form.calamity,
           choices(CUSTOM_EFFECT_CALAMITIES, CUSTOM_CALAMITY_NAMES)
         );
+      case "ADD_LASTING":
+        return `番の終わりに${resource()}を${number(
+          "value",
+          "量",
+          form.value,
+          LASTING_EFFECT_RANGES.value
+        )}だけ${select(
+          "direction",
+          "増やすか減らすか",
+          form.direction,
+          choices(CUSTOM_EFFECT_DIRECTIONS, DIRECTION_LABELS)
+        )}を${number(
+          "turns",
+          "回数",
+          form.turns,
+          LASTING_EFFECT_RANGES.turns
+        )}回`;
       case "REMOVE_CALAMITIES":
         return select(
           "scope",

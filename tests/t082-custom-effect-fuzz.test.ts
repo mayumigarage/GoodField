@@ -26,6 +26,7 @@ import {
   CUSTOM_MIRACLE_FORMS,
   CUSTOM_MIRACLE_MP_COST
 } from "../packages/shared/src/custom-card.ts";
+import { LASTING_EFFECT_RANGES } from "../packages/shared/src/lasting-effect.ts";
 import type { CustomCardKind } from "../packages/shared/src/custom-card.ts";
 import {
   CUSTOM_EFFECT_ACTION_KINDS,
@@ -63,7 +64,7 @@ import { createRng, nextUint32 } from "../packages/shared/src/rng.ts";
 
 const NOW = "2026-12-27T00:00:00.000Z";
 /** GOODFIELD_FUZZ_CARDS=4000 checks thousands of cards. */
-const CARD_COUNT = Number(process.env.GOODFIELD_FUZZ_CARDS ?? 200);
+const CARD_COUNT = Number(process.env.GOODFIELD_FUZZ_CARDS ?? 300);
 const CARDS_PER_DECK = 20;
 const MAX_COMMANDS = 120;
 /** Rare cards that cross the effects: replies, revivals and confusion. */
@@ -166,6 +167,14 @@ function randomAction(rng: Random): unknown {
     case "ASSIGN_GUARDIAN":
     case "DISMISS_GUARDIAN":
       return { kind };
+    case "ADD_LASTING":
+      return {
+        kind,
+        resource: rng.pick(CUSTOM_EFFECT_RESOURCES),
+        direction: rng.pick(CUSTOM_EFFECT_DIRECTIONS),
+        value: between(rng, LASTING_EFFECT_RANGES.value),
+        turns: between(rng, LASTING_EFFECT_RANGES.turns)
+      };
   }
 }
 
@@ -530,6 +539,7 @@ test("T-082 matches with random valid cards go on, repeat and resume", (context)
   }
   assert.ok(mostEvents <= MAX_EVENTS_PER_COMMAND, `${mostEvents}`);
   assert.ok(seen.has("CUSTOM_EFFECT_TRIGGERED"));
+  assert.ok(seen.has("LASTING_EFFECTS_CHANGED"));
   assert.ok(resumedQuestions > 0);
   // CPUs cast no support miracle again: those only join composed attacks.
   // Defense miracles come up again only among thousands of cards.
