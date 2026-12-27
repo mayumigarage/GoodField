@@ -20,8 +20,10 @@ import type {
 import {
   cardText,
   customCardSummary,
-  findCustomCard
+  findCustomCard,
+  renderCustomCardArt
 } from "./card-view.ts";
+import { renderHideSharedImagesControl } from "./custom-image-sharing.ts";
 import {
   CUSTOM_CARD_MARK,
   DECK_CATEGORIES,
@@ -458,7 +460,9 @@ export function renderDeckContents(
     const share = deckShareText(weight, totalWeight);
     // Nobody but its author can know a custom card, so its effect is listed.
     return custom
-      ? `<li class="lobby-deck__custom"><span>${name}${CUSTOM_CARD_MARK}
+      ? `<li class="lobby-deck__custom">${
+          renderCustomCardArt(custom, "lobby-deck__art")
+        }<span>${name}${CUSTOM_CARD_MARK}
           <small>${escapeHtml(customCardSummary(custom))}</small></span>
           <span>${share}</span></li>`
       : `<li><span>${name}</span>
@@ -574,6 +578,10 @@ export function renderLobbyDeck(
               : renderDeckContents(
                   state.contents.cards,
                   state.contents.customCards
+                ) + (
+                  state.contents.customCards?.some(({ imageId }) => imageId)
+                    ? renderHideSharedImagesControl()
+                    : ""
                 )
           }</div>
       </details>
@@ -592,6 +600,7 @@ const REFOCUS_SELECTORS = [
   "[data-lobby-deck-select]",
   "[data-lobby-deck-summary]",
   "[data-lobby-deck-contents]",
+  "[data-hide-shared-images]",
   "[data-end-time]"
 ] as const;
 
@@ -615,6 +624,8 @@ export type OnlineLobbyMountOptions = {
   clipboard?: Pick<Clipboard, "writeText">;
   /** The decks saved in this browser, read again for every rendering. */
   userDecks?: () => readonly DeckPreset[];
+  /** Called with every room that is shown, also when it did not change. */
+  onShow?: (room: OnlineRoom) => void;
   onStarted: (snapshot: GameViewState, matchId: string) => void;
   onLeave?: () => void;
   onOpenDebugPlayer?: () => void;
@@ -690,6 +701,7 @@ export function mountOnlineLobby(
       (selector) => root.querySelector(selector)?.scrollTop ?? 0
     );
     renderedRoom = JSON.stringify(room);
+    options.onShow?.(room);
     const ownSeat = room.seats.find(
       (seat) => seat.participantId === options.participantId
     );

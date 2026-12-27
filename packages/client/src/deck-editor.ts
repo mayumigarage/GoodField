@@ -33,7 +33,11 @@ import {
   openCustomCardExamples
 } from "./custom-card-editor.ts";
 import type { CustomCardForm } from "./custom-card-editor.ts";
-import { knownCustomImage } from "./custom-image-registry.ts";
+import {
+  findCustomImage,
+  knownCustomImage,
+  putCustomImage
+} from "./custom-image-registry.ts";
 import {
   cleanUpCustomImages,
   storeCustomImage
@@ -41,11 +45,12 @@ import {
 import {
   createCustomCardId,
   createUserDeckId,
+  deckImageIds,
   deleteUserDeck,
   exportDeckText,
   importDeckText,
   loadUserDecks,
-  MAX_DECK_IMPORT_SIZE,
+  MAX_DECK_FILE_SIZE,
   MAX_USER_DECKS,
   saveUserDeck,
   USER_DECKS_STORAGE_KEY
@@ -724,6 +729,30 @@ function keepImages(deck: DeckPreset): void {
   }
 }
 
+/** The pictures of the deck that this device has. */
+async function ownImages(deck: DeckPreset): Promise<Map<string, Uint8Array>> {
+  const images = new Map<string, Uint8Array>();
+  for (const imageId of deckImageIds(deck)) {
+    const bytes = await findCustomImage(imageId);
+    if (bytes) images.set(imageId, bytes);
+  }
+  return images;
+}
+
+/** Keeps imported pictures. Returns false if the browser cannot store them. */
+async function storeImages(
+  images: ReadonlyMap<string, Uint8Array>
+): Promise<boolean> {
+  let stored = true;
+  for (const [imageId, bytes] of images) {
+    putCustomImage(imageId, bytes);
+    await storeCustomImage(bytes).catch(() => {
+      stored = false;
+    });
+  }
+  return stored;
+}
+
 function downloadText(
   documentObject: Document,
   fileName: string,
@@ -816,16 +845,29 @@ export function mountDeckManager(
       if (action === "EDIT") {
         showEditor(editDeckDraft(deck));
       } else if (action === "EXPORT") {
-        const fileName = deckFileName(deck.name);
-        downloadText(documentObject, fileName, exportDeckText(deck));
-        report(`「${fileName}」を書き出しました。`);
+        void ownImages(deck).then((images) => {
+          if (disposed) return;
+          const fileName = deckFileName(deck.name);
+          downloadText(documentObject, fileName, exportDeckText(deck, images));
+          const missing = deckImageIds(deck).length - images.size;
+          if (!container.querySelector("[data-deck-status]")) return;
+          report(`「${fileName}」を書き出しました。${
+            missing === 0
+              ? ""
+              : `このブラウザにない画像${missing}枚は入っていません。`
+          }`);
+        });
       } else if (action === "COPY") {
         // The clipboard is missing on pages without a secure origin.
         const clipboard = windowObject?.navigator.clipboard as
           Clipboard | undefined;
         void (clipboard?.writeText(exportDeckText(deck)) ?? Promise.reject())
           .then(
-            () => `「${deck.name}」のJSONをコピーしました。`,
+            () => `「${deck.name}」のJSONをコピーしました。${
+              deckImageIds(deck).length === 0
+                ? ""
+                : "カードの画像は入りません。画像も渡すには「書き出し」を使ってください。"
+            }`,
             () => "コピーできませんでした。「書き出し」を使ってください。"
           )
           .then((text) => {
@@ -866,21 +908,32 @@ export function mountDeckManager(
         })
       );
     };
-    const importText = (text: string): void => {
+    const importText = async (text: string): Promise<void> => {
       const imported = importDeckText(text, createUserDeckId());
       if (!imported.ok) {
         showImportErrors(imported.errors);
         return;
       }
-      const result = saveUserDeck(storage, imported.deck);
-      if (result.ok) {
-        showList(`「${imported.deck.name}」を読み込みました。`);
-      } else {
+      const { deck, images = new Map<string, Uint8Array>() } = imported;
+      const result = saveUserDeck(storage, deck);
+      if (!result.ok) {
         showImportErrors([result.message]);
+        return;
       }
+      const notes = [`「${deck.name}」を読み込みました。`];
+      showList(notes[0]);
+      const status = container.querySelector("[data-deck-status]");
+      if (!await storeImages(images)) {
+        notes.push("画像はブラウザに保存できなかったため、次に開くと共通の絵になります。");
+      }
+      const missing = deckImageIds(deck).length - (await ownImages(deck)).size;
+      if (missing > 0) {
+        notes.push(`画像${missing}枚がないため、共通の絵で表示します。`);
+      }
+      if (status?.isConnected) status.textContent = notes.join("");
     };
     onClick("[data-deck-import-submit]", () => {
-      importText(
+      void importText(
         find<HTMLTextAreaElement>("[data-deck-import-text]").value
       );
     });
@@ -888,7 +941,7 @@ export function mountDeckManager(
     fileInput.addEventListener("change", () => {
       const file = fileInput.files?.[0];
       if (!file) return;
-      if (file.size > MAX_DECK_IMPORT_SIZE) {
+      if (file.size > MAX_DECK_FILE_SIZE) {
         showImportErrors(["ファイルが大きすぎます。"]);
         fileInput.value = "";
         return;
@@ -898,7 +951,7 @@ export function mountDeckManager(
           // The player may have opened another screen meanwhile.
           if (disposed || !fileInput.isConnected) return;
           fileInput.value = "";
-          importText(text);
+          void importText(text);
         },
         () => {
           if (disposed || !fileInput.isConnected) return;

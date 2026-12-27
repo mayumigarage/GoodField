@@ -215,3 +215,37 @@ type OnlineRoomDeckDetails = OnlineRoomDeckSummary & {
   合言葉のルームには準備完了がないため、何もしない。
 - デッキのない保存済みルームは`official-standard`として復元する。検証に失敗する
   デッキを含む保存データは、他の不正なルームデータと同じく拒否する。
+
+### 自作カードの画像
+
+| 要求 | 権限 | 内容 |
+|---|---|---|
+| `GET /api/rooms/{roomId}/images` | ルームの参加者と観戦者 | 下の`OnlineRoomImages`を返す |
+| `PUT /api/rooms/{roomId}/images/{imageId}` | ホスト | 画像1枚。本文はJPEGそのもの、`Content-Type`は`image/jpeg` |
+| `GET /api/rooms/{roomId}/images/{imageId}` | ルームの参加者と観戦者 | JPEGそのものを返す |
+
+```ts
+type OnlineRoomImages = {
+  imageIds: string[];        // 今のデッキのカードにある画像
+  missingImageIds: string[]; // そのうちサーバーにまだない画像
+  mayUpload: boolean;        // 要求した人がホストで、画像を送れるか
+};
+```
+
+- 画像の一覧はルーム表示に含めない。クライアントはデッキかホストが変わったとき、
+  リアルタイム接続が開いたとき、画像のあるデッキでは30秒ごと(足りない間は1秒から
+  30秒まで間を延ばしながら)に取得する。
+- 送信には他の変更と同じく、同一Originとセッション、CSRFトークンが必要。今のデッキに
+  ない`imageId`は受け付けない。デッキにあっても配られない(重み0の)カードの画像も対象外。
+- 受け取りながら40KBを超えた時点で断る(HTTP 413)。`custom-image.ts`の検査に通らない画像や、
+  `imageId`(SHA-256)と内容が違う画像は`IMAGE_INVALID`(HTTP 400、種類違いは415)とする。
+  すでにある画像の再送は成功とし、何も変えない。
+- 送信回数は、ルームとIPアドレスごとに10秒で30回まで。1デッキの20枚は続けて送れる。
+- 1ルームの上限は、デッキの上限から20枚、800KBになる。サーバー全体の上限を超える画像は
+  `IMAGE_STORAGE_FULL`(HTTP 507)とし、ルームと試合は共通の絵で続ける。
+- 取得できない人への返事は、セッションがない場合、別のルームの場合、知らない画像の場合の
+  どれも同じ`IMAGE_NOT_FOUND`(HTTP 404)とする。同じ画像が他のルームにあっても、
+  そのルームのホストが送るまでは「ない」と答える。
+- 返す画像は`image/jpeg`、`nosniff`、`Cache-Control: private, max-age=3600`、
+  `Vary: Cookie`とする。
+- 試合中と終了後も同じ要求を使う。修行(CPU戦)の画像はサーバーへ送らず、手元のものを使う。

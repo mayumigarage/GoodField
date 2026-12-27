@@ -18,6 +18,16 @@ import {
   mountBattleScreen,
   type BattleScreenMount
 } from "./battle-screen.ts";
+import { setSharedImagesHidden } from "./custom-image-registry.ts";
+import {
+  HIDE_SHARED_IMAGES_STORAGE_KEY,
+  renderHideSharedImagesControl,
+  startRoomImageSharing
+} from "./custom-image-sharing.ts";
+import type {
+  RoomImageSharing,
+  RoomImageTransport
+} from "./custom-image-sharing.ts";
 import { mountDeckManager } from "./deck-editor.ts";
 import type { DeckManager } from "./deck-editor.ts";
 import { loadUserDecks } from "./deck-store.ts";
@@ -42,6 +52,7 @@ const ONLINE_RESUME_STORAGE_KEY = "goodfield.online-resume.v1";
 const SAVED_DISPLAY_NAME_STORAGE_KEY = "goodfield.display-name.v1";
 const SAVED_PASSPHRASE_STORAGE_KEY = "goodfield.passphrase.v1";
 const SAVED_DECK_STORAGE_KEY = "goodfield.deck-preset.v1";
+const IMAGE_NOTICE_MS = 8_000;
 const BATTLE_STYLE_ID = "goodfield-battle-screen-styles";
 
 export type LocalActorCredential = {
@@ -378,6 +389,7 @@ export type GoodFieldBrowserApp = {
 export type GoodFieldBrowserAppOptions = {
   transport?: LocalMatchTransport;
   onlineTransport?: OnlineRoomTransport;
+  imageTransport?: RoomImageTransport;
   storage?: Storage;
   document?: Document;
   location?: Location;
@@ -422,6 +434,7 @@ export function mountGoodFieldBrowserApp(
   let battle: BattleScreenMount | null = null;
   let lobby: OnlineLobbyMount | null = null;
   let deckManager: DeckManager | null = null;
+  let imageSharing: RoomImageSharing | null = null;
   let socket: WebSocket | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let reconnectAttempt = 0;
@@ -448,6 +461,8 @@ export function mountGoodFieldBrowserApp(
       // 保存できなくても動作は継続する
     }
   };
+
+  setSharedImagesHidden(readSaved(HIDE_SHARED_IMAGES_STORAGE_KEY) === "1");
 
   const saveCredential = (): void =>
     writeSaved(
@@ -510,6 +525,38 @@ export function mountGoodFieldBrowserApp(
 
   const clearNotice = (): void => {
     root.querySelector("[data-app-notice]")?.remove();
+  };
+
+  const stopImageSharing = (): void => {
+    imageSharing?.dispose();
+    imageSharing = null;
+  };
+
+  /** Goes on from the lobby through the match, until the room is left. */
+  const shareImages = (
+    { roomId, csrfToken }: OnlineBrowserCredential
+  ): void => {
+    if (
+      imageSharing?.roomId === roomId &&
+      imageSharing.csrfToken === csrfToken
+    ) return;
+    stopImageSharing();
+    imageSharing = startRoomImageSharing({
+      roomId,
+      csrfToken,
+      ...(options.imageTransport === undefined
+        ? {}
+        : { transport: options.imageTransport }),
+      onNotice(message) {
+        // It is no reason to disturb a match.
+        if (!lobby) return;
+        renderNotice(message);
+        setTimeout(() => {
+          const notice = root.querySelector("[data-app-notice]");
+          if (notice?.textContent === message) notice.remove();
+        }, IMAGE_NOTICE_MS);
+      }
+    });
   };
 
   const connectRealtime = (): void => {
@@ -638,6 +685,8 @@ export function mountGoodFieldBrowserApp(
       reconnectAttempt = 0;
       clearNotice();
       synchronize();
+      // A server that was restarted has lost the pictures.
+      imageSharing?.refresh();
     });
     realtimeSocket.addEventListener("message", (event) => {
       if (socket !== realtimeSocket) return;
@@ -732,6 +781,7 @@ export function mountGoodFieldBrowserApp(
     activeCredential: LocalActorCredential
   ): void => {
     stopBattle();
+    stopImageSharing();
     customCards.restore(snapshot);
     onlineCredential = null;
     saveOnlineCredential();
@@ -795,6 +845,7 @@ export function mountGoodFieldBrowserApp(
     saveCredential();
     onlineCredential = activeCredential;
     saveOnlineCredential();
+    shareImages(activeCredential);
     setResumeCredential(null);
     selfHumanControlled =
       snapshot.players.find(
@@ -888,6 +939,7 @@ export function mountGoodFieldBrowserApp(
     saveCredential();
     onlineCredential = admissionCredential(admission, previous);
     saveOnlineCredential();
+    shareImages(onlineCredential);
     setResumeCredential(null);
     root.innerHTML = "";
     const lobbyRoot = documentObject.createElement("div");
@@ -902,6 +954,9 @@ export function mountGoodFieldBrowserApp(
       ...(passphrase === undefined ? {} : { passphrase }),
       transport: onlineTransport,
       userDecks: () => loadUserDecks(storage).decks,
+      onShow({ deck, hostParticipantId }) {
+        imageSharing?.follow(deck.contentKey, hostParticipantId);
+      },
       onStarted(snapshot, matchId) {
         const current = onlineCredential;
         if (!current) return;
@@ -973,6 +1028,7 @@ export function mountGoodFieldBrowserApp(
 
   const showStart = (message?: string): void => {
     stopBattle();
+    stopImageSharing();
     credential = null;
     saveCredential();
     onlineCredential = null;
@@ -1022,6 +1078,7 @@ export function mountGoodFieldBrowserApp(
           </footer>
           <aside class="gf-settings-drawer" data-settings-drawer hidden>
             <p>GoodField 設定</p>
+            ${renderHideSharedImagesControl()}
             <a href="/online.html">オンライン版の利用条件</a>
           </aside>
         </section>
@@ -1483,6 +1540,7 @@ export function mountGoodFieldBrowserApp(
     message?: string
   ): void => {
     stopBattle();
+    stopImageSharing();
     root.innerHTML = `
       <section class="startup-card" aria-labelledby="join-room-title">
         <p class="eyebrow">招待制オンライン対戦</p>
@@ -1548,6 +1606,18 @@ export function mountGoodFieldBrowserApp(
       }
     );
   };
+
+  root.addEventListener("change", (event) => {
+    const { target } = event;
+    if (
+      !(target instanceof HTMLInputElement) ||
+      target.dataset.hideSharedImages === undefined
+    ) return;
+    setSharedImagesHidden(target.checked);
+    writeSaved(HIDE_SHARED_IMAGES_STORAGE_KEY, target.checked ? "1" : null);
+    // Hidden pictures were not fetched.
+    if (!target.checked) imageSharing?.refresh();
+  });
 
   root.addEventListener("click", (event) => {
     const target = event.target;
@@ -1683,6 +1753,7 @@ export function mountGoodFieldBrowserApp(
       if (disposed) return;
       disposed = true;
       stopBattle();
+      stopImageSharing();
     }
   };
 }

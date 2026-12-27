@@ -1,17 +1,37 @@
 import {
+  customImageId,
+  customImageProblem,
+  MAX_CUSTOM_IMAGE_BYTES,
+  MAX_CUSTOM_IMAGES,
+  MAX_CUSTOM_IMAGES_TOTAL_BYTES
+} from "../../shared/src/custom-image.ts";
+import {
+  customCardsOf,
   deckPresetIssues,
   isUserDeckId,
   validateDeckPreset
 } from "../../shared/src/deck-preset.ts";
 import type { DeckPreset } from "../../shared/src/deck-preset.ts";
+import { customImageDataUrl } from "./custom-image-registry.ts";
 import { DECK_ISSUE_TEXT } from "./deck-view.ts";
 
 export const USER_DECKS_STORAGE_KEY = "goodfield.user-decks.v1";
 export const MAX_USER_DECKS = 30;
+const DECK_FILE_FORMAT = "goodfield-deck";
+const DECK_FILE_VERSION = 1;
+
+/** The length in base64, which writes three bytes as four characters. */
+function base64Length(byteCount: number): number {
+  return Math.ceil(byteCount / 3) * 4;
+}
+
 /**
- * The largest deck exports to about 105 KB, or 112 KB with CRLF line endings.
+ * Without pictures. The largest deck exports to about 105 KB, or 112 KB with CRLF line endings.
  */
 export const MAX_DECK_IMPORT_SIZE = 128 * 1024;
+/** With pictures: about 1.2 MB. Each one also has its ID and punctuation. */
+export const MAX_DECK_FILE_SIZE = MAX_DECK_IMPORT_SIZE +
+  base64Length(MAX_CUSTOM_IMAGES_TOTAL_BYTES) + MAX_CUSTOM_IMAGES * 256;
 
 const MAX_IMPORT_ERRORS = 5;
 
@@ -32,7 +52,12 @@ export type DeckStoreResult =
   | { ok: false; reason: DeckStoreFailure; message: string };
 
 export type DeckImportResult =
-  | { ok: true; deck: DeckPreset }
+  | {
+      ok: true;
+      deck: DeckPreset;
+      /** The valid pictures of its cards, if the text can have any. */
+      images?: ReadonlyMap<string, Uint8Array>;
+    }
   | { ok: false; errors: string[] };
 
 const FAILURE_TEXT: Readonly<Record<DeckStoreFailure, string>> = {
@@ -182,8 +207,66 @@ export function createCustomCardId(
   }
 }
 
-export function exportDeckText(deck: DeckPreset): string {
-  return `${JSON.stringify(deck, null, 2)}\n`;
+/** The pictures of all custom cards, each ID once. */
+export function deckImageIds(deck: DeckPreset): string[] {
+  return [...new Set(
+    customCardsOf(deck).flatMap(({ imageId }) => imageId ? [imageId] : [])
+  )];
+}
+
+/** The deck alone, or together with its pictures if there are any. */
+export function exportDeckText(
+  deck: DeckPreset,
+  images: ReadonlyMap<string, Uint8Array> = new Map()
+): string {
+  const value = images.size === 0
+    ? deck
+    : {
+        format: DECK_FILE_FORMAT,
+        version: DECK_FILE_VERSION,
+        deck,
+        images: Object.fromEntries([...images].map(([id, bytes]) =>
+          [id, customImageDataUrl(bytes).replace(/^.*,/u, "")]
+        ))
+      };
+  return `${JSON.stringify(value, null, 2)}\n`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The picture in this text, or null unless it is exactly the named one. */
+function decodedImage(id: string, text: unknown): Uint8Array | null {
+  if (
+    typeof text !== "string" ||
+    text.length > base64Length(MAX_CUSTOM_IMAGE_BYTES) ||
+    text.length % 4 !== 0 ||
+    !/^[A-Za-z0-9+/]+={0,2}$/u.test(text)
+  ) return null;
+  const bytes = Uint8Array.from(
+    atob(text),
+    (character) => character.charCodeAt(0)
+  );
+  return customImageProblem(bytes) === null && customImageId(bytes) === id
+    ? bytes
+    : null;
+}
+
+/** Only pictures that the deck uses; the others are left out silently. */
+function importedImages(
+  deck: DeckPreset,
+  images: unknown
+): Map<string, Uint8Array> {
+  const result = new Map<string, Uint8Array>();
+  if (!isRecord(images)) return result;
+  for (const id of deckImageIds(deck)) {
+    const bytes = Object.hasOwn(images, id)
+      ? decodedImage(id, images[id])
+      : null;
+    if (bytes) result.set(id, bytes);
+  }
+  return result;
 }
 
 /** Reads exported text as a new deck, so that it never replaces another. */
@@ -191,24 +274,42 @@ export function importDeckText(
   text: string,
   presetId: string
 ): DeckImportResult {
-  if (text.length > MAX_DECK_IMPORT_SIZE) {
+  let value: unknown;
+  if (text.length <= MAX_DECK_FILE_SIZE) {
+    try {
+      value = JSON.parse(text.replace(/^\ufeff/u, "")) as unknown;
+    } catch {
+      // It stays undefined, which JSON cannot express.
+    }
+  }
+  const file = isRecord(value) && Object.hasOwn(value, "format") ? value : null;
+  if (!file && text.length > MAX_DECK_IMPORT_SIZE) {
     return { ok: false, errors: ["データが大きすぎます。"] };
   }
   if (text.trim().length === 0) {
     return { ok: false, errors: ["JSONが空です。"] };
   }
-  let value: unknown;
-  try {
-    value = JSON.parse(text.replace(/^\ufeff/u, "")) as unknown;
-  } catch {
+  if (value === undefined) {
     return {
       ok: false,
       errors: ["JSONとして読み取れません。全体をコピーできているか確認してください。"]
     };
   }
+  if (file) {
+    if (
+      file.format !== DECK_FILE_FORMAT ||
+      file.version !== DECK_FILE_VERSION
+    ) {
+      return { ok: false, errors: [DECK_ISSUE_TEXT.SCHEMA_VERSION] };
+    }
+    value = file.deck;
+  }
   const validation = validateDeckPreset(value);
   if (validation.ok) {
-    return { ok: true, deck: { ...validation.preset, presetId } };
+    const deck = { ...validation.preset, presetId };
+    return file
+      ? { ok: true, deck, images: importedImages(deck, file.images) }
+      : { ok: true, deck };
   }
   const issues = deckPresetIssues(value);
   // Other rules differ between versions, so only the version matters then.

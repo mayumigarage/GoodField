@@ -88,6 +88,8 @@ export type GoodFieldServerOptions = {
   maxWebSocketConnections?: number;
   onFatalError?: (error: Error) => void;
   soundBoardPassphrase?: string;
+  /** For the card pictures of all rooms together; 0 turns them off. */
+  imageStorageBytes?: number;
 };
 
 export type GoodFieldServerAddress = {
@@ -447,7 +449,10 @@ export class GoodFieldServer {
         clock: this.#clock,
         ...(options.roomSecret === undefined
           ? {}
-          : { secret: options.roomSecret })
+          : { secret: options.roomSecret }),
+        ...(options.imageStorageBytes === undefined
+          ? {}
+          : { imageStorageBytes: options.imageStorageBytes })
       });
     const restoredOnlineState =
       this.#onlinePersistence?.loadOnlineState() ?? null;
@@ -821,6 +826,8 @@ export class GoodFieldServer {
           `goodfield_websocket_connections ${this.#metrics.websocketConnections}`,
           "# TYPE goodfield_persistence_failures_total counter",
           `goodfield_persistence_failures_total ${this.#metrics.persistenceFailures}`,
+          "# TYPE goodfield_room_image_bytes gauge",
+          `goodfield_room_image_bytes ${this.roomService.imageBytes}`,
           "# TYPE goodfield_rejected_while_draining_total counter",
           `goodfield_rejected_while_draining_total ${this.#metrics.rejectedWhileDraining}`,
           ""
@@ -1141,6 +1148,9 @@ export function createGoodFieldServerFromEnvironment(
     ...(process.env.GOODFIELD_SOUND_BOARD_PASSPHRASE === undefined
       ? {}
       : { soundBoardPassphrase: process.env.GOODFIELD_SOUND_BOARD_PASSPHRASE }),
+    ...(process.env.GOODFIELD_IMAGE_STORAGE_BYTES === undefined
+      ? {}
+      : { imageStorageBytes: Number(process.env.GOODFIELD_IMAGE_STORAGE_BYTES) }),
     secureCookies:
       process.env.GOODFIELD_COOKIE_SECURE === "true" ||
       publicOrigin?.startsWith("https://") === true,

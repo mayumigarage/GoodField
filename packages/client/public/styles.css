@@ -1580,6 +1580,23 @@ a:focus-visible {
   color: inherit;
 }
 
+.gf-hide-images {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  margin: 0 0 8px;
+  cursor: pointer;
+}
+
+.gf-hide-images input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0;
+}
+
 .app-notice {
   position: fixed;
   z-index: 100;
@@ -1802,6 +1819,21 @@ a:focus-visible {
 .lobby-deck__contents .lobby-deck__custom {
   grid-column: 1 / -1;
   overflow-wrap: anywhere;
+}
+
+.lobby-deck__contents .lobby-deck__custom {
+  padding: 3px 0;
+}
+
+.lobby-deck__custom > span:first-of-type {
+  flex: 1;
+}
+
+.lobby-deck__art {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 4px;
 }
 
 .lobby-deck__custom small {

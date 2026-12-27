@@ -10,6 +10,12 @@ import type {
 } from "node:http";
 
 import {
+  customImageId,
+  customImageProblem,
+  isCustomImageId,
+  MAX_CUSTOM_IMAGE_BYTES
+} from "../../shared/src/custom-image.ts";
+import {
   deckSelectionFor,
   grantableCustomCards,
   resolveDeckSelection,
@@ -28,6 +34,7 @@ import type {
   GameViewState,
   OnlineRoomDeckDetails,
   OnlineRoomDeckSummary,
+  OnlineRoomImages,
   RealtimeViewer
 } from "../../shared/src/protocol.ts";
 import {
@@ -38,6 +45,7 @@ import type {
   IssuedOnlineSession,
   OnlineSession
 } from "./online-session.ts";
+import { RoomImageStore } from "./room-images.ts";
 import {
   RuntimeMatchError,
   RuntimeMatchService
@@ -205,6 +213,8 @@ export type OnlineRoomServiceOptions = {
   roomTtlMs?: number;
   hostDisconnectGraceMs?: number;
   roomRetentionMs?: number;
+  /** For the card pictures of all rooms together; 0 turns them off. */
+  imageStorageBytes?: number;
 };
 
 export type OnlineRoomServiceSnapshot = {
@@ -255,6 +265,9 @@ export type OnlineRoomErrorCode =
   | "SEAT_OCCUPIED"
   | "SPECTATING_DISABLED"
   | "IDEMPOTENCY_CONFLICT"
+  | "IMAGE_NOT_FOUND"
+  | "IMAGE_INVALID"
+  | "IMAGE_STORAGE_FULL"
   | "PERSISTENCE_UNAVAILABLE";
 
 export class OnlineRoomError extends Error {
@@ -404,6 +417,18 @@ function deckContentKey(deck: DeckPreset): string {
     .update(JSON.stringify(deck), "utf8")
     .digest("base64url")
     .slice(0, 16);
+}
+
+/** The pictures that players of this deck can come to see, each ID once. */
+function deckImageIds(deck: DeckPreset): string[] {
+  const imageIds = (grantableCustomCards(deck).customCards ?? []).flatMap(
+    ({ imageId }) => imageId ? [imageId] : []
+  );
+  return [...new Set(imageIds)];
+}
+
+function imageNotFound(): OnlineRoomError {
+  return new OnlineRoomError("IMAGE_NOT_FOUND", "Image was not found", 404);
 }
 
 function safeEqual(left: Buffer | null, right: Buffer): boolean {
@@ -591,6 +616,8 @@ export class OnlineRoomService {
   readonly #roomRetentionMs: number;
   readonly #rooms = new Map<string, OnlineRoom>();
   readonly #idempotency = new Map<string, IdempotentResult>();
+  /** Not saved: after a restart the host's browser sends them again. */
+  readonly #images: RoomImageStore;
 
   constructor(options: OnlineRoomServiceOptions) {
     this.#matchService = options.matchService;
@@ -603,6 +630,7 @@ export class OnlineRoomService {
     if (this.#secret.byteLength < 32) {
       throw new Error("Online room secret must contain at least 32 bytes");
     }
+    this.#images = new RoomImageStore(options.imageStorageBytes);
     this.#roomTtlMs = positiveInteger(
       options.roomTtlMs ?? DEFAULT_ROOM_TTL_MS,
       "roomTtlMs"
@@ -1119,6 +1147,7 @@ export class OnlineRoomService {
     if (contentKey === room.deckContentKey) return this.#view(room);
     room.deck = deck;
     room.deckContentKey = contentKey;
+    this.#images.release(room.roomId, deckImageIds(deck));
     if (room.passphraseDigest === null) {
       // Guests agreed to start with the previous deck.
       for (const seat of room.seats) {
@@ -1141,6 +1170,60 @@ export class OnlineRoomService {
       cards: structuredClone(room.deck.cards),
       ...grantableCustomCards(room.deck)
     };
+  }
+
+  /** Which pictures the deck has and which of them were not sent yet. */
+  images(session: OnlineSession): OnlineRoomImages {
+    const room = this.#requireSessionRoom(session);
+    const imageIds = deckImageIds(room.deck);
+    return {
+      imageIds,
+      missingImageIds: imageIds.filter(
+        (imageId) => !this.#images.has(room.roomId, imageId)
+      ),
+      mayUpload:
+        session.participantId !== null &&
+        session.participantId === room.hostParticipantId
+    };
+  }
+
+  /** The picture, for everybody in the room. */
+  image(session: OnlineSession, imageId: string): Uint8Array {
+    const room = this.#requireSessionRoom(session);
+    const bytes = this.#images.get(room.roomId, imageId);
+    if (!bytes) throw imageNotFound();
+    return bytes;
+  }
+
+  /** Checked before the upload is read. Returns false if it is not needed. */
+  wantsImage(session: OnlineSession, imageId: string): boolean {
+    const room = this.#requireHost(session);
+    if (!deckImageIds(room.deck).includes(imageId)) throw imageNotFound();
+    return !this.#images.has(room.roomId, imageId);
+  }
+
+  putImage(session: OnlineSession, imageId: string, bytes: Uint8Array): void {
+    // The host or the deck may have changed while the picture was uploaded.
+    if (!this.wantsImage(session, imageId)) return;
+    const problem = customImageProblem(bytes);
+    if (problem !== null || customImageId(bytes) !== imageId) {
+      throw new OnlineRoomError(
+        "IMAGE_INVALID",
+        `Image is not acceptable: ${problem ?? "HASH"}`
+      );
+    }
+    if (!this.#images.put(session.roomId, imageId, bytes)) {
+      throw new OnlineRoomError(
+        "IMAGE_STORAGE_FULL",
+        "The server has no room for more images",
+        507
+      );
+    }
+  }
+
+  /** The memory that the pictures of all rooms take. */
+  get imageBytes(): number {
+    return this.#images.totalBytes;
   }
 
   setSeatController(
@@ -1442,6 +1525,7 @@ export class OnlineRoomService {
     for (const [roomId, room] of this.#rooms) {
       if (requireTimestamp(room.deleteAt) <= nowMs) {
         this.#rooms.delete(roomId);
+        this.#images.release(roomId);
         deleted += 1;
         continue;
       }
@@ -1612,6 +1696,7 @@ export class OnlineRoomService {
       });
     }
     this.#rooms.clear();
+    this.#images.clear();
     for (const [roomId, room] of restored) this.#rooms.set(roomId, room);
     this.sweep();
   }
@@ -1872,6 +1957,7 @@ export class OnlineRoomService {
     room.updatedAt = now;
     room.inviteDigest = null;
     room.passphraseDigest = null;
+    this.#images.release(room.roomId);
     room.deleteAt = new Date(
       requireTimestamp(now) + this.#roomRetentionMs
     ).toISOString();
@@ -1973,10 +2059,10 @@ export type OnlineRoomHttpHandler = (
   response: ServerResponse
 ) => Promise<void>;
 
-async function readJsonBody(
+async function readBody(
   request: IncomingMessage,
   maxBytes: number
-): Promise<unknown> {
+): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request) {
@@ -1991,9 +2077,17 @@ async function readJsonBody(
     }
     chunks.push(buffer);
   }
-  if (chunks.length === 0) return {};
+  return Buffer.concat(chunks);
+}
+
+async function readJsonBody(
+  request: IncomingMessage,
+  maxBytes: number
+): Promise<unknown> {
+  const body = await readBody(request, maxBytes);
+  if (body.byteLength === 0) return {};
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+    return JSON.parse(body.toString("utf8")) as unknown;
   } catch {
     throw new OnlineRoomError(
       "INVALID_REQUEST",
@@ -2018,9 +2112,14 @@ function writeJson(
 
 function roomPath(
   pathname: string
-): { roomId: string; action: string | null; seatIndex: number | null } | null {
+): {
+  roomId: string;
+  action: string | null;
+  seatIndex: number | null;
+  imageId: string | null;
+} | null {
   const match =
-    /^\/api\/rooms\/([^/]+)(?:\/(join|rejoin|spectate|ready|lobby|entry|team|shuffle-teams|end-time|deck|start|leave|match|session|invitation|seats)(?:\/([^/]+))?)?\/?$/u
+    /^\/api\/rooms\/([^/]+)(?:\/(join|rejoin|spectate|ready|lobby|entry|team|shuffle-teams|end-time|deck|images|start|leave|match|session|invitation|seats)(?:\/([^/]+))?)?\/?$/u
       .exec(pathname);
   if (!match?.[1]) return null;
   let roomId: string;
@@ -2034,7 +2133,58 @@ function roomPath(
     action === "seats" && match[3] !== undefined
       ? Number(match[3])
       : null;
-  return { roomId, action, seatIndex };
+  const imageId =
+    action === "images" && match[3] !== undefined ? match[3] : null;
+  return { roomId, action, seatIndex, imageId };
+}
+
+/** Everybody who may not see the picture gets the answer for an unknown one. */
+function sendRoomImage(
+  service: OnlineRoomService,
+  sessions: OnlineSessionStore,
+  request: IncomingMessage,
+  response: ServerResponse,
+  { roomId, imageId }: { roomId: string; imageId: string }
+): void {
+  let bytes: Uint8Array;
+  try {
+    const session = sessions.requireRequest(request);
+    if (session.roomId !== roomId) throw imageNotFound();
+    bytes = service.image(session, imageId);
+  } catch {
+    throw imageNotFound();
+  }
+  response.statusCode = 200;
+  response.setHeader("content-type", "image/jpeg");
+  response.setHeader("content-length", bytes.byteLength);
+  response.setHeader("x-content-type-options", "nosniff");
+  response.setHeader("cross-origin-resource-policy", "same-origin");
+  // The name is a hash, so the bytes never change; the reader's rights may.
+  response.setHeader("cache-control", "private, max-age=3600");
+  response.setHeader("vary", "cookie");
+  response.end(bytes);
+}
+
+async function receiveRoomImage(
+  service: OnlineRoomService,
+  session: OnlineSession,
+  request: IncomingMessage,
+  imageId: string
+): Promise<void> {
+  if (request.headers["content-type"] !== "image/jpeg") {
+    throw new OnlineRoomError(
+      "IMAGE_INVALID",
+      "Images must be sent as image/jpeg",
+      415
+    );
+  }
+  if (!isCustomImageId(imageId)) throw imageNotFound();
+  const isWanted = service.wantsImage(session, imageId);
+  if (Number(request.headers["content-length"] ?? 0) > MAX_CUSTOM_IMAGE_BYTES) {
+    throw new OnlineRoomError("IMAGE_INVALID", "Image is too large", 413);
+  }
+  const bytes = await readBody(request, MAX_CUSTOM_IMAGE_BYTES);
+  if (isWanted) service.putImage(session, imageId, bytes);
 }
 
 function inviteUrl(request: IncomingMessage, roomId: string, code: string): string {
@@ -2302,6 +2452,14 @@ export function createOnlineRoomHttpHandler(
         return;
       }
 
+      if (request.method === "GET" && route.imageId !== null) {
+        sendRoomImage(service, sessions, request, response, {
+          roomId: route.roomId,
+          imageId: route.imageId
+        });
+        return;
+      }
+
       const unsafe = request.method !== "GET" && request.method !== "HEAD";
       const session = sessions.requireRequest(request, {
         origin: unsafe,
@@ -2326,6 +2484,30 @@ export function createOnlineRoomHttpHandler(
           ok: true,
           deck: service.deck(session)
         });
+        return;
+      }
+      if (request.method === "GET" && route.action === "images") {
+        writeJson(response, 200, { ok: true, ...service.images(session) });
+        return;
+      }
+      if (request.method === "PUT" && route.imageId !== null) {
+        // One deck has at most 20 images, which fits one window.
+        const rate = rateLimiter?.consume(
+          `room-image\u0000${route.roomId}\u0000${request.socket.remoteAddress ?? "unknown"}`
+        );
+        // A refused body is not worth receiving.
+        response.setHeader("connection", "close");
+        if (rate && !rate.allowed) {
+          writeJson(response, 429, {
+            ok: false,
+            code: "RATE_LIMITED",
+            message: "Too many image uploads"
+          });
+          return;
+        }
+        await receiveRoomImage(service, session, request, route.imageId);
+        response.removeHeader("connection");
+        writeJson(response, 200, { ok: true });
         return;
       }
       if (request.method === "GET" && route.action === "match") {
@@ -2554,7 +2736,7 @@ export function createOnlineRoomHttpHandler(
         writeJson(response, 200, { ok: true, room });
         return;
       }
-      response.setHeader("allow", "GET, POST, PATCH");
+      response.setHeader("allow", "GET, POST, PUT, PATCH");
       writeJson(response, 405, {
         ok: false,
         code: "INVALID_REQUEST",

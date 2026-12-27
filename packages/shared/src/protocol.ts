@@ -223,6 +223,16 @@ export type OnlineRoomDeckDetails =
   /** The custom cards listed in `cards`; absent when there are none. */
   & { customCards?: CustomCard[] };
 
+/** The answer to GET /api/rooms/{roomId}/images. */
+export type OnlineRoomImages = {
+  /** The pictures of the custom cards in the room deck. */
+  imageIds: string[];
+  /** Those the server does not have, because the host has yet to send them. */
+  missingImageIds: string[];
+  /** Whether the asking player is the host, who sends them. */
+  mayUpload: boolean;
+};
+
 export type MatchSyncRequest = {
   type: "SYNC_MATCH";
   matchId: string;
