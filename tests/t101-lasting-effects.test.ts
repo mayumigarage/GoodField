@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { renderBattleScreen } from "../packages/client/src/battle-screen.ts";
+import {
+  BATTLE_SCREEN_STYLES,
+  renderBattleScreen
+} from "../packages/client/src/battle-screen.ts";
 import { effectForms, effectInput } from "../packages/client/src/custom-effect-form.ts";
 import {
   initialUiState,
@@ -346,4 +349,18 @@ test("T-101 a stored match with an impossible effect is refused", () => {
     {}
   ]);
   assert.throws(() => withStoredDeck(state), /lasting/u);
+});
+
+test("a narrow portrait row puts the lasting chips below HP and MP", () => {
+  const narrow = BATTLE_SCREEN_STYLES.split(
+    "@media (orientation: portrait) and (max-width: 700px) {"
+  )[1];
+  assert.match(narrow ?? "", /\.gf-player__lasting \{\s+position: static;\s+\}/u);
+});
+
+test("the note for a viewer without a hand spans the hand area", () => {
+  assert.match(
+    BATTLE_SCREEN_STYLES,
+    /\.gf-hand \.gf-card-list > \.gf-empty \{\s+grid-column: 1 \/ -1;/u
+  );
 });

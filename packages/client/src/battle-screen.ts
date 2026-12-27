@@ -6914,7 +6914,7 @@ export const BATTLE_SCREEN_STYLES = `
 /* On the field only the beginning fits; the detail shows everything. */
 .gf-field-card__effect[data-custom-effects] {
   max-block-size: 3.75em;
-  padding-inline-end: 15%;
+  padding-inline-end: 22%;
   font-size: clamp(7px, 1.2037cqi, 13px);
   line-height: 1.25;
 }
@@ -7488,6 +7488,14 @@ export const BATTLE_SCREEN_STYLES = `
   gap: 0.303%;
   overflow: hidden;
   scrollbar-width: none;
+}
+
+/* The note for an empty hand is one line, not one card wide. */
+.gf-hand .gf-card-list > .gf-empty {
+  grid-column: 1 / -1;
+  align-self: center;
+  text-align: center;
+  color: var(--gf-text);
 }
 
 .gf-hand .gf-card {
@@ -8570,6 +8578,11 @@ export const BATTLE_SCREEN_STYLES = `
 
   .gf-calamity-chip {
     font-size: 10px;
+  }
+
+  /* A row of its own: over the row's edge it would hide HP and MP. */
+  .gf-player__lasting {
+    position: static;
   }
 
   .gf-resources {
