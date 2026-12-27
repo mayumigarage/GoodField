@@ -52,8 +52,6 @@ export type UiInteractionState = {
   awaitingCommandId: string | null;
   inputDeadlineAt: string | null;
   inputDeadlineExpired: boolean;
-  /** Time added to the deadline while presentation animations were playing. */
-  inputDeadlineShiftMs?: number;
   /** How far this device's clock is ahead of the server's. */
   clockOffsetMs?: number;
   interactionLocked: boolean;
@@ -404,10 +402,6 @@ export function synchronizeUiState(
         ? null
         : current.awaitingCommandId,
     inputDeadlineAt: view.inputDeadlineAt,
-    inputDeadlineShiftMs:
-      current.inputDeadlineAt === view.inputDeadlineAt
-        ? current.inputDeadlineShiftMs ?? 0
-        : 0,
     inputDeadlineExpired: awaitingTimeoutSnapshot,
     interactionLocked: awaitingTimeoutSnapshot
       ? true
@@ -435,10 +429,18 @@ export function synchronizeUiState(
   return synchronized;
 }
 
-/** Visible thinking time per human input; the countdown pauses during attack/defense animations. */
+/**
+ * Thinking time per human input. The server adds a grace for the animations to
+ * its deadline, so the visible countdown starts when only this time is left.
+ */
 export const INPUT_DEADLINE_TOTAL_MS = 50_000;
-/** Max animation time the server tolerates beyond the thinking time (engine `deadlineFor`). */
-export const INPUT_DEADLINE_GRACE_MS = 15_000;
+
+/** The thinking time of the input that the view waits for. */
+export function inputThinkMs(view: GameViewState): number {
+  return (
+    view.pendingAttack?.customEffect?.inputThinkMs ?? INPUT_DEADLINE_TOTAL_MS
+  );
+}
 
 export function effectiveInputDeadlineMs(
   current: UiInteractionState
@@ -446,9 +448,7 @@ export function effectiveInputDeadlineMs(
   if (current.inputDeadlineAt === null) return null;
   const deadlineMs = Date.parse(current.inputDeadlineAt);
   if (!Number.isFinite(deadlineMs)) return null;
-  return deadlineMs +
-    (current.inputDeadlineShiftMs ?? 0) +
-    (current.clockOffsetMs ?? 0);
+  return deadlineMs + (current.clockOffsetMs ?? 0);
 }
 
 /** Network delay makes smaller differences meaningless. */
@@ -483,23 +483,6 @@ export function correctClock(
     { ...corrected, inputDeadlineExpired: false, interactionLocked: false },
     view
   );
-}
-
-/** Pause the countdown while animations play, bounded by the server grace. */
-export function extendInputDeadline(
-  current: UiInteractionState,
-  elapsedMs: number
-): UiInteractionState {
-  if (
-    current.inputDeadlineAt === null ||
-    current.inputDeadlineExpired ||
-    !(elapsedMs > 0)
-  ) {
-    return current;
-  }
-  const shift = current.inputDeadlineShiftMs ?? 0;
-  const next = Math.min(INPUT_DEADLINE_GRACE_MS, shift + elapsedMs);
-  return next === shift ? current : { ...current, inputDeadlineShiftMs: next };
 }
 
 export function inputDeadlineRemainingSeconds(
@@ -1227,7 +1210,11 @@ export function defenseCardStatus(
     selectable,
     selected,
     invalidReason:
-      selectable || filterOnly ? null : "この攻撃の防御には使用できません"
+      selectable || filterOnly
+        ? null
+        : view.pendingAttack?.customEffect
+          ? "この効果への応答には使用できません"
+          : "この攻撃の防御には使用できません"
   };
 }
 
@@ -1256,7 +1243,11 @@ export function defenseMiracleStatus(
     selectable,
     selected,
     invalidReason:
-      selectable || filterOnly ? null : "この攻撃の防御には使用できません"
+      selectable || filterOnly
+        ? null
+        : view.pendingAttack?.customEffect
+          ? "この効果への応答には使用できません"
+          : "この攻撃の防御には使用できません"
   };
 }
 

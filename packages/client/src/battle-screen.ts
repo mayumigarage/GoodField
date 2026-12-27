@@ -44,9 +44,8 @@ import {
   defenseCardStatus,
   defenseMiracleStatus,
   effectiveInputDeadlineMs,
-  extendInputDeadline,
-  INPUT_DEADLINE_TOTAL_MS,
   inputDeadlineRemainingSeconds,
+  inputThinkMs,
   isHumanInputMode,
   learnedMiracleStatus,
   prepareHandActionSubmission,
@@ -85,10 +84,23 @@ import type {
 import { CARD_IMAGE_IDS } from "./card-images.generated.ts";
 import {
   CALAMITY_LABELS,
+  cardEffectLines,
   cardText,
   findCustomCard,
   renderCustomCardArt
 } from "./card-view.ts";
+import {
+  acceptLabel,
+  customEffectDescription,
+  customEffectQuestionOf,
+  customEffectSourceOf,
+  isCustomEffectOutcome,
+  latestCustomEffect,
+  outcomeLines,
+  outcomePlayerId,
+  questionProgress
+} from "./custom-effect-view.ts";
+import type { CustomEffectSource } from "./custom-effect-view.ts";
 
 export type BattleScreenLinks = {
   backHref?: string;
@@ -430,6 +442,17 @@ function shortCardEffect(effect: string): string {
   return parts.join("/");
 }
 
+/** The hand has no room for assembled effects, only for a hint at them. */
+function handCardEffect(
+  cardDefinitionId: string,
+  effect: string,
+  customCards: MatchCustomCards
+): string {
+  const lines = cardEffectLines(cardDefinitionId, customCards);
+  if (!lines) return shortCardEffect(effect);
+  return lines.basic === "" ? "効果" : `${shortCardEffect(lines.basic)}+効果`;
+}
+
 function renderCard(
   card: CardInstanceView,
   ui: UiInteractionState,
@@ -550,7 +573,11 @@ function renderCard(
             ? `<span class="gf-card__effect" data-trade-price>${
                 definition?.price === undefined ? "" : `¥${definition.price}`
               }</span>`
-            : `<span class="gf-card__effect" title="${escapeHtml(text.effect)}">${escapeHtml(shortCardEffect(text.effect))}</span>`
+            : `<span class="gf-card__effect" title="${escapeHtml(text.effect)}"${
+                cardEffectLines(card.cardDefinitionId, view.customCards)
+                  ? ' data-custom-effects="true"'
+                  : ""
+              }>${escapeHtml(handCardEffect(card.cardDefinitionId, text.effect, view.customCards))}</span>`
         }
         ${reason}
       </button>
@@ -681,6 +708,30 @@ function inflictsOwnCalamity(
   );
 }
 
+/** How small the text of the detail has to be to fit as a whole. */
+function effectTextSize(length: number): "S" | "M" | "L" {
+  return length <= 90 ? "S" : length <= 200 ? "M" : "L";
+}
+
+function renderFieldCardEffect(
+  cardDefinitionId: string,
+  customCards: MatchCustomCards
+): string {
+  const { effect } = cardText(cardDefinitionId, customCards);
+  const lines = cardEffectLines(cardDefinitionId, customCards);
+  if (!lines) {
+    return `<span class="gf-field-card__effect">${escapeHtml(effect)}</span>`;
+  }
+  return `<span
+        class="gf-field-card__effect"
+        data-custom-effects="${effectTextSize(effect.length)}"
+        title="${escapeHtml(effect)}"
+      >${[lines.basic, ...lines.effects]
+        .filter((line) => line !== "")
+        .map((line) => `<span>${escapeHtml(line)}</span>`)
+        .join(" ")}</span>`;
+}
+
 function renderFieldCard(
   cardDefinitionId: string,
   customCards: MatchCustomCards,
@@ -707,7 +758,7 @@ function renderFieldCard(
       <strong class="gf-field-card__name">${escapeHtml(text.name)}</strong>${
         renderCustomNote(cardDefinitionId, customCards)
       }
-      <span class="gf-field-card__effect">${escapeHtml(text.effect)}</span>
+      ${renderFieldCardEffect(cardDefinitionId, customCards)}
       ${
         price === undefined
           ? ""
@@ -938,6 +989,7 @@ function latestRecentCardUseScene(
       event.type === "ATTACK_REDIRECTED" &&
       event.reactionId === cardUse.reactionId
   );
+  const noAttack = attackEvent?.attack.attackKind === "TARGETED_CARD";
   return {
     actorId: attackEvent?.attack.actorId ?? cardUse.playerId,
     activityPlayerId: cardUse.playerId,
@@ -947,7 +999,9 @@ function latestRecentCardUseScene(
         ? redirect.redirectType === "REFLECT"
           ? "跳ね返した"
           : "弾いた"
-        : "防御した",
+        : noAttack
+          ? "応答した"
+          : "防御した",
     actionCardDefinitionIds: [
       ...(attackEvent?.attack.sourceCardDefinitionIds ?? [])
     ],
@@ -961,12 +1015,56 @@ function latestRecentCardUseScene(
   };
 }
 
+/** A custom effect that begins, or what it changes, on the field. */
+type CustomEffectScene = {
+  source: CustomEffectSource;
+  /** The one player that it reaches here; null for several or an unknown one. */
+  receiverId: string | null;
+  calamity: AttackCalamityEvent | null;
+};
+
+function presentationCustomEffect(
+  presentation: PresentationQueueState | null
+): CustomEffectScene | null {
+  const active = presentation?.activeStep?.step;
+  if (!active) return null;
+  const { event } = active;
+  if (event.type === "CUSTOM_EFFECT_TRIGGERED") {
+    const source = customEffectSourceOf(event);
+    return source && { source, receiverId: null, calamity: null };
+  }
+  const priorEvents = presentation.recentEvents.filter(
+    ({ eventSeq }) => eventSeq < event.eventSeq
+  );
+  if (
+    !isCustomEffectOutcome(
+      event,
+      priorEvents,
+      presentation.latestSnapshot?.customCards
+    )
+  ) {
+    return null;
+  }
+  const source = latestCustomEffect(priorEvents);
+  if (!source) return null;
+  const receiverIds = new Set(
+    (active.outcomes ?? [event]).map(outcomePlayerId)
+  );
+  return {
+    source,
+    receiverId: receiverIds.size === 1 ? [...receiverIds][0] ?? null : null,
+    calamity:
+      event.type === "CALAMITY_APPLIED" && !active.outcomes ? event : null
+  };
+}
+
 function presentationAttackScene(
   presentation: PresentationQueueState | null
 ): AttackPresentationScene | null {
   const active = presentation?.activeStep?.step;
   if (
     !active ||
+    presentationCustomEffect(presentation) !== null ||
     ![
       "TARGET",
       "HIT_RESULT",
@@ -1256,6 +1354,17 @@ function presentationTurnPlayerId(
     return active.event.playerId;
   }
   const scene = presentationAttackScene(presentation);
+  // An effect can belong to a defender, but the turn stays with the attacker.
+  if (
+    presentationCustomEffect(presentation) ||
+    customEffectQuestionOf(scene?.attackEvent)
+  ) {
+    const declared = presentation?.recentEvents.findLast(
+      (event) =>
+        event.type === "ACTION_DECLARED" && event.eventSeq < active.eventSeq
+    );
+    return declared?.type === "ACTION_DECLARED" ? declared.playerId : null;
+  }
   if (!scene) return null;
   const isOutcomeStage = [
     "HIT_RESULT",
@@ -1413,7 +1522,10 @@ function transferAfterEvent(
   return (
     presentation.recentEvents.find(
       (event): event is TradeTransferEvent =>
-        event.type === "CARD_TRANSFERRED" && event.eventSeq > eventSeq
+        event.type === "CARD_TRANSFERRED" &&
+        // An effect that steals a card tells only the two players.
+        event.visibility.scope === "PUBLIC" &&
+        event.eventSeq > eventSeq
     ) ?? null
   );
 }
@@ -1685,8 +1797,15 @@ function renderActionRegion(
   const pendingMatchesActivePresentation =
     pendingAttack !== null &&
     (
-      presentedAttack?.attackEvent.attack.attackId ===
-        pendingAttack.attackId ||
+      (
+        presentedAttack?.attackEvent.attack.attackId ===
+          pendingAttack.attackId &&
+        // Not yet the one who gets it back by a later reflection.
+        (
+          !pendingAttack.customEffect ||
+          presentedAttack.reactionDepth === pendingAttack.reactionDepth
+        )
+      ) ||
       (
         activeEvent?.type === "ACTION_DECLARED" &&
         activeEvent.actionType === "DECLARE_ACTION" &&
@@ -1702,6 +1821,7 @@ function renderActionRegion(
       ? pendingAttack
       : null;
   const guardianAction = presentationGuardianAction(presentation);
+  const customEffect = presentationCustomEffect(presentation);
   const ascensionBow = presentationAscensionBow(presentation);
   const confusionStarted =
     activeEvent?.type === "CONFUSION_ACTIONS_STARTED";
@@ -1723,6 +1843,7 @@ function renderActionRegion(
     activeResourceEffect.reason === "MIRACLE";
   const recentCardUseCandidate =
     !presentedAttack &&
+    !customEffect &&
     !guardianAction &&
     !ascensionBow &&
     resourceEffectUsesRecentCard &&
@@ -1736,6 +1857,7 @@ function renderActionRegion(
   const actorId =
     tradeScene?.leftPlayerId ??
     offeredTrade?.actorId ??
+    customEffect?.source.ownerId ??
     (locksPresentedAttack ? presentedAttack.actorId : null) ??
     authoritativePendingAttack?.actorId ??
     presentedAttack?.actorId ??
@@ -1744,8 +1866,9 @@ function renderActionRegion(
     recentCardUse?.actorId ??
     pendingAttack?.actorId ??
     view.actingPlayerId;
-  const selectedTargetId =
-    tradeScene?.rightPlayerId ??
+  const selectedTargetId = customEffect
+    ? customEffect.receiverId
+    : tradeScene?.rightPlayerId ??
     offeredTrade?.targetPlayerId ??
     (locksPresentedAttack ? presentedAttack.targetPlayerId : null) ??
     authoritativePendingAttack?.targetPlayerId ??
@@ -1761,7 +1884,9 @@ function renderActionRegion(
         null);
   const actor = playerById(view, actorId);
   const target = playerById(view, selectedTargetId);
-  const presentedCardDefinitionIds = locksPresentedAttack
+  const presentedCardDefinitionIds = customEffect
+    ? [customEffect.source.cardDefinitionId]
+    : locksPresentedAttack
     ? [...presentedAttack.attackEvent.attack.sourceCardDefinitionIds]
     : authoritativePendingAttack
       ? [...authoritativePendingAttack.sourceCardDefinitionIds]
@@ -1871,8 +1996,9 @@ function renderActionRegion(
         null,
     presentation
   );
-  const displayedAttack =
-    (locksPresentedAttack
+  const displayedAttack = customEffect
+    ? null
+    : (locksPresentedAttack
       ? presentedAttack.attackEvent.attack
       : null) ??
     authoritativePendingAttack ??
@@ -1893,7 +2019,38 @@ function renderActionRegion(
     : actor
       ? `${actor.displayName} の行動`
       : "行動待ち";
-  const showRoute = showsExchange || !(
+  // Only an attack has a power and an element.
+  const showsNoAttack =
+    customEffect !== null || displayedAttack?.attackKind === "TARGETED_CARD";
+  // The summary is also the face of the button that confirms the action.
+  const usesEffectGoods =
+    !displayedAttack &&
+    presentedCardDefinitionIds.some(
+      (id) =>
+        cardEffectLines(id, view.customCards) !== null &&
+        findCardDefinition(id, view.customCards)?.category === "GOODS"
+    );
+  const question =
+    customEffectQuestionOf(presentedAttack?.attackEvent) ??
+    (ui.mode === "COMPOSING_REACTION"
+      ? pendingAttack?.customEffect ?? null
+      : null);
+  const calamity = presentedAttack?.calamity ?? customEffect?.calamity ?? null;
+  // A card that reaches enemies by itself takes no chosen target.
+  const composesUntargeted =
+    activePresentationKind === null &&
+    pendingAttack === null &&
+    preview.targetPlayerIds.length === 1 &&
+    preview.targetPlayerIds[0] === view.self?.playerId &&
+    presentedCardDefinitionIds.some(
+      (id) => cardEffectLines(id, view.customCards) !== null
+    );
+  const showRoute = composesUntargeted
+    ? false
+    : customEffect
+    ? customEffect.receiverId !== null &&
+      customEffect.receiverId !== customEffect.source.ownerId
+    : showsExchange || !(
     presentationTradeFinished(presentation) ||
     (activePresentationKind === "ACTION" &&
       recentCardUse !== null) ||
@@ -1912,7 +2069,8 @@ function renderActionRegion(
       data-attack-id="${escapeHtml(displayedAttack?.attackId ?? "")}"
       data-attack-target-index="${displayedAttack ? displayedAttack.targetIndex + 1 : ""}"
       data-attack-target-count="${displayedAttack?.totalTargets ?? ""}"
-      data-presentation-scene="${presentedAttack ? "attack" : ascensionBow ? "ascension-bow" : guardianAction ? "guardian" : recentCardUse ? "recent-card-use" : "none"}"
+      data-no-attack="${String(showsNoAttack)}"
+      data-presentation-scene="${customEffect ? "custom-effect" : presentedAttack ? "attack" : ascensionBow ? "ascension-bow" : guardianAction ? "guardian" : recentCardUse ? "recent-card-use" : "none"}"
       data-presentation-stage="${activePresentationKind ?? "NONE"}"
       data-has-defense="${String(selectedDefenseDefinitionIds.length > 0 || defensePower !== null)}"
       data-has-route="${String(showRoute && Boolean(actor && (target || showsExchange)))}"
@@ -2068,7 +2226,11 @@ function renderActionRegion(
                   )
                     ? " gf-action__forgive--trade"
                     : ""
-                }" data-polarity="negative" role="status">許す</strong>`
+                }" data-polarity="negative" role="status">${
+                  acceptLabel(
+                    customEffectQuestionOf(presentedAttack.attackEvent)
+                  )
+                }</strong>`
               : ""
           }
         </div>
@@ -2154,7 +2316,7 @@ function renderActionRegion(
                 data-polarity="${displayedResourceEffect.delta > 0 ? "positive" : "negative"}"
                 data-resource="${displayedResourceEffect.resource.toLowerCase()}"
                 data-player-id="${escapeHtml(displayedResourceEffect.playerId)}"
-                data-placement="${recentCardUse !== null && !showRoute ? "actor" : "target"}"
+                data-placement="${(recentCardUse !== null || customEffect !== null) && !showRoute ? "actor" : "target"}"
                 style="${effectDelayStyle}"
                 role="status"
               >${renderResourceEffectLabel(displayedResourceEffect)}</div>`
@@ -2182,26 +2344,26 @@ function renderActionRegion(
             : ""
         }
         ${
-          presentedAttack?.calamity
+          calamity
             ? `<div
                 class="gf-action__effect"
                 data-effect="calamity"
                 data-calamity="${
-                  presentedAttack.calamity.type === "CALAMITY_APPLIED"
-                    ? presentedAttack.calamity.calamity
-                    : presentedAttack.calamity.to ?? presentedAttack.calamity.from
+                  calamity.type === "CALAMITY_APPLIED"
+                    ? calamity.calamity
+                    : calamity.to ?? calamity.from
                 }"
                 style="${effectDelayStyle}"
                 role="status"
               ><strong>${escapeHtml(
-                presentedAttack.calamity.type === "CALAMITY_APPLIED"
-                  ? CALAMITY_LABELS[presentedAttack.calamity.calamity]
-                  : presentedAttack.calamity.to
-                    ? CALAMITY_LABELS[presentedAttack.calamity.to]
-                    : CALAMITY_LABELS[presentedAttack.calamity.from]
+                calamity.type === "CALAMITY_APPLIED"
+                  ? CALAMITY_LABELS[calamity.calamity]
+                  : calamity.to
+                    ? CALAMITY_LABELS[calamity.to]
+                    : CALAMITY_LABELS[calamity.from]
               )}</strong><span>${
-                presentedAttack.calamity.type === "CALAMITY_WORSENED" &&
-                presentedAttack.calamity.to === null
+                calamity.type === "CALAMITY_WORSENED" &&
+                calamity.to === null
                   ? "が悪化"
                   : "になった"
               }</span></div>`
@@ -2210,10 +2372,10 @@ function renderActionRegion(
       </div>
       <dl class="gf-action__summary" aria-label="選択中の行動値" data-element="${
         displayedAttack?.element ?? preview.element ?? "NONE"
-      }">
+      }"${usesEffectGoods ? ' data-use="true"' : ""}>
         <div>
-          <dt>合計攻撃</dt>
-          <dd>${attackPower ?? "—"}</dd>
+          <dt>${usesEffectGoods ? "行動" : "合計攻撃"}</dt>
+          <dd>${usesEffectGoods ? "使う" : attackPower ?? "—"}</dd>
         </div>
         <div>
           <dt>属性</dt>
@@ -2232,6 +2394,8 @@ function renderActionRegion(
       </dl>
       ${
         !showForgive &&
+        !customEffect &&
+        (question === null || question.armorUsable) &&
         (ui.mode === "COMPOSING_REACTION" ||
           presentedAttack?.stageKind === "REACTION" ||
           presentedAttack?.stageKind === "DAMAGE_RESULT" ||
@@ -2243,6 +2407,78 @@ function renderActionRegion(
           : ""
       }
     </section>`;
+}
+
+function reflectsAnything(
+  cardDefinitionId: string,
+  customCards: MatchCustomCards
+): boolean {
+  return (
+    findCardDefinition(cardDefinitionId, customCards)?.instructions.some(
+      (instruction) =>
+        instruction.kind === "SPECIAL" &&
+        instruction.operation === "REFLECT_ANYTHING"
+    ) ?? false
+  );
+}
+
+/** Says for whom a custom effect waits, and nothing about their cards. */
+function waitingText(view: GameViewState): string {
+  const pending = view.pendingAttack;
+  if (!pending?.customEffect) return "";
+  return `${eventPlayerName(view, pending.targetPlayerId)}の応答を待っています${questionProgress(pending.customEffect)}`;
+}
+
+/** The custom effect that waits for an answer, for everyone at the table. */
+function renderEffectQuestion(
+  view: GameViewState,
+  ui: UiInteractionState,
+  presentation: PresentationQueueState | null
+): string {
+  const pending = view.pendingAttack;
+  const question = pending?.customEffect;
+  if (!pending || !question || view.phase !== "REACTION_SELECTION") return "";
+  // Until the question itself is on screen, earlier events are.
+  if (presentation?.activeStep) {
+    const scene = presentationAttackScene(presentation);
+    if (
+      scene?.stageKind !== "TARGET" ||
+      scene.attackEvent.attack.attackId !== pending.attackId ||
+      scene.reactionDepth !== pending.reactionDepth
+    ) {
+      return "";
+    }
+  }
+  const accept = acceptLabel(question);
+  const answers = ui.mode === "COMPOSING_REACTION";
+  const effects = findCustomCard(
+    question.cardDefinitionId,
+    view.customCards
+  )?.effects;
+  const moreFollows = (effects?.length ?? 0) > (question.effectIndex ?? -1) + 1;
+  const description = customEffectDescription(question, view.customCards);
+  return `
+  <aside
+    class="gf-effect-question"
+    data-region="effect-question"
+    data-answering="${String(answers)}"
+    role="status"
+    aria-live="polite"
+  >
+    <strong class="gf-effect-question__title">${escapeHtml(
+      `${eventPlayerName(view, question.ownerId)}の「${cardText(question.cardDefinitionId, view.customCards).name}」`
+    )}${pending.targetPlayerId === question.ownerId ? "がはね返された" : ""}</strong>
+    <p class="gf-effect-question__effect">${escapeHtml(description)}</p>
+    <p class="gf-effect-question__status">${
+      answers
+        ? `<strong>あなたの応答${questionProgress(question)}</strong>${
+            question.armorUsable
+              ? `はね返す・防具でHPの減少を減らす・${accept}`
+              : `はね返す・${accept}（防具では減らせません）`
+          }${moreFollows ? "<br>答えは、続きの効果にも使われます" : ""}`
+        : `<strong>${escapeHtml(waitingText(view))}</strong>`
+    }</p>
+  </aside>`;
 }
 
 function renderResponseRegion(
@@ -2267,9 +2503,24 @@ function renderResponseRegion(
     const selectedDefinitionIds = [...selectedCards, ...selectedMiracles].map(
       ({ cardDefinitionId }) => cardDefinitionId
     );
+    const question = view.pendingAttack?.customEffect ?? null;
+    const accept = acceptLabel(question);
+    const answer = question
+      ? selectedDefinitionIds.some((id) =>
+          reflectsAnything(id, view.customCards)
+        )
+        ? "はね返す"
+        : `防具で減らす（守${reaction.totalDefense}）`
+      : "防御を確定";
     content = `
       <p class="gf-response__subject">
-        ${escapeHtml(target?.displayName ?? "あなた")}への攻撃
+        ${escapeHtml(target?.displayName ?? "あなた")}への${
+          question
+            ? "カードの効果"
+            : view.pendingAttack?.attackKind === "TARGETED_CARD"
+              ? "カード"
+              : "攻撃"
+        }
       </p>
       <div class="gf-response__selection">
         ${
@@ -2283,24 +2534,26 @@ function renderResponseRegion(
                   )
                 )
                 .join("")
-            : '<span class="gf-response__forgive">防具を使わず「許す」こともできます</span>'
+            : `<span class="gf-response__forgive">神器を使わず「${accept}」こともできます</span>`
         }
       </div>
       <dl class="gf-response__summary" aria-label="選択中の防御値">
         <div><dt>合計防御</dt><dd>${reaction.totalDefense}</dd></div>
         <div><dt>必要MP</dt><dd>${reaction.requiredMp}</dd></div>
       </dl>
-      <div class="gf-response__actions">
+      <div class="gf-response__actions"${question ? ' data-custom-effect="true"' : ""}>
         <button
           type="button"
           data-submit-reaction
+          data-label="${answer}"
           ${reaction.hasSelection && reaction.canSubmit ? "" : "disabled"}
-        >防御を確定</button>
+        >${answer}</button>
         <button
           type="button"
           data-submit-forgive
+          data-label="${accept}"
           ${reaction.canSubmit ? "" : "disabled"}
-        >許す</button>
+        >${accept}</button>
       </div>
       ${
         reaction.invalidReason
@@ -2344,6 +2597,9 @@ function renderResponseRegion(
           >断る</button>
         </div>
       </article>`;
+  } else if (view.pendingAttack?.customEffect && target) {
+    content = `
+      <p class="gf-response__subject">${escapeHtml(waitingText(view))}</p>`;
   } else if (
     view.phase === "REACTION_SELECTION" &&
     target?.controller === "CPU"
@@ -2455,21 +2711,21 @@ function renderInputStatus(
     0,
     (effectiveInputDeadlineMs(ui) ?? nowMs) - nowMs
   );
-  const elapsedMs = Math.min(
-    INPUT_DEADLINE_TOTAL_MS,
-    Math.max(0, INPUT_DEADLINE_TOTAL_MS - remainingMs)
-  );
+  // The server's deadline includes a grace for the animations. While that is
+  // left, the bar is still full and its start lies ahead.
+  const totalMs = inputThinkMs(view);
+  const shownSeconds = Math.min(remainingSeconds, Math.ceil(totalMs / 1_000));
   return `
     <div
       class="gf-input-status gf-input-status--deadline"
       data-input-deadline="${escapeHtml(ui.inputDeadlineAt ?? "")}"
-      data-remaining-seconds="${remainingSeconds}"
+      data-remaining-seconds="${shownSeconds}"
       role="timer"
-      aria-label="残り ${remainingSeconds}秒"
+      aria-label="残り ${shownSeconds}秒"
     >
       <span
         class="gf-input-status__bar"
-        style="--gf-deadline-total: ${INPUT_DEADLINE_TOTAL_MS}ms; --gf-deadline-elapsed: -${Math.round(elapsedMs)}ms"
+        style="--gf-deadline-total: ${totalMs}ms; --gf-deadline-elapsed: ${Math.round(remainingMs - totalMs)}ms"
       ></span>
     </div>`;
 }
@@ -2775,12 +3031,46 @@ function eventPlayerName(
 function presentationCopy(
   view: GameViewState,
   presentation: PresentationQueueState
-): { eyebrow: string; title: string; detail: string } | null {
+): {
+  eyebrow: string;
+  title: string;
+  detail: string;
+  lines?: { playerId: string; text: string }[];
+} | null {
   const active = presentation.activeStep?.step;
   if (!active) return null;
   const event = active.event;
+  if (active.outcomes) {
+    const scene = presentationCustomEffect(presentation);
+    return {
+      eyebrow: "効果の結果",
+      title: scene
+        ? `${eventPlayerName(view, scene.source.ownerId)}の「${cardText(scene.source.cardDefinitionId, view.customCards).name}」`
+        : "カードの効果",
+      detail: "",
+      lines: outcomeLines(active.outcomes, view)
+    };
+  }
 
   switch (event.type) {
+    case "CUSTOM_EFFECT_TRIGGERED": {
+      const source = customEffectSourceOf(event);
+      return {
+        eyebrow:
+          event.chanceSucceeded === null
+            ? "カードの効果"
+            : event.chanceSucceeded
+              ? "確率に成功"
+              : "確率に失敗",
+        title:
+          event.chanceSucceeded === false
+            ? "効果は起きなかった"
+            : `${eventPlayerName(view, event.playerId)}の「${cardText(event.cardDefinitionId, view.customCards).name}」`,
+        detail: source
+          ? customEffectDescription(source, view.customCards)
+          : ""
+      };
+    }
     case "HAND_LIMIT_DISCARD":
       return {
         eyebrow: "Hand limit",
@@ -2827,7 +3117,9 @@ function presentationCopy(
             ? "守護神の効果"
             : event.reason === "CALAMITY"
               ? "病の効果"
-              : "リソース変化";
+              : event.reason === "CARD_EFFECT"
+                ? "カードの効果"
+                : "リソース変化";
       return {
         eyebrow: reasonLabel,
         title: `${eventPlayerName(view, event.playerId)} ${RESOURCE_LABELS[event.resource]} ${sign}${event.delta}`,
@@ -2853,7 +3145,10 @@ function presentationCopy(
       return {
         eyebrow: "Guardian",
         title: `${eventPlayerName(view, event.playerId)}の守護神が離脱`,
-        detail: "宿主のHP減少により去りました"
+        detail:
+          event.reason === "CARD_EFFECT"
+            ? "カードの効果で去りました"
+            : "宿主のHP減少により去りました"
       };
     case "GUARDIAN_CHECKED": {
       if (!event.acted) return null;
@@ -2974,7 +3269,12 @@ export function renderPresentationRegion(
       <p class="gf-presentation__detail">${escapeHtml(copy?.detail ?? "")}</p>
     </aside>`;
   }
-  if (presentationResourceEffect(presentation)) return "";
+  if (
+    presentationResourceEffect(presentation) ||
+    presentationCustomEffect(presentation)?.calamity
+  ) {
+    return "";
+  }
   if (presentation.activeStep.step.kind === "TRADE") return "";
   if (
     presentationAttackScene(presentation) ||
@@ -3000,7 +3300,16 @@ export function renderPresentationRegion(
   >
     <p class="gf-presentation__eyebrow">${escapeHtml(copy.eyebrow)}</p>
     <strong class="gf-presentation__title">${escapeHtml(copy.title)}</strong>
-    <p class="gf-presentation__detail">${escapeHtml(copy.detail)}</p>
+    ${
+      copy.lines
+        ? `<ul class="gf-presentation__outcomes">${copy.lines
+            .map(
+              ({ playerId, text }) =>
+                `<li><b>${escapeHtml(eventPlayerName(view, playerId))}</b> ${escapeHtml(text)}</li>`
+            )
+            .join("")}</ul>`
+        : `<p class="gf-presentation__detail">${escapeHtml(copy.detail)}</p>`
+    }
   </aside>`;
 }
 
@@ -3012,6 +3321,18 @@ function renderCardDetail(
     findCardDefinition(cardDefinitionId, customCards)
     ? `<div class="gf-card-detail" data-card-detail aria-live="polite">${renderFieldCard(cardDefinitionId, customCards)}</div>`
     : "";
+}
+
+function controlsPrompt(
+  view: GameViewState,
+  { mode }: UiInteractionState,
+  presentation: PresentationQueueState | null
+): string {
+  if (view.pendingAttack?.customEffect) {
+    if (mode === "COMPOSING_REACTION") return "応答を選んでください";
+    if (!presentation?.activeStep) return waitingText(view);
+  }
+  return UI_MODE_LABELS[mode];
 }
 
 export function renderBattleScreen(
@@ -3130,6 +3451,9 @@ export function renderBattleScreen(
     displayedUi.selectedLearnedMiracleIds.length > 0;
   const presentedTargetId =
     presentationAttackScene(visiblePresentation)?.targetPlayerId ?? null;
+  // Same height all through a match, or the hand would move under a finger.
+  const hasEffectCards =
+    view.customCards?.some(({ effects }) => effects?.length) ?? false;
   const tradeDraft = activeTradeDraft(view, displayedUi);
   const targetCandidateIds =
     tradeActionForDraft(tradeDraft, view)?.targetPlayerIds ??
@@ -3182,6 +3506,7 @@ export function renderBattleScreen(
   class="gf-battle-screen"
   data-player-count="${view.players.length}"
   data-ui-mode="${displayedUi.mode}"
+  data-effect-cards="${String(hasEffectCards)}"
   data-viewer-role="${viewerRole}"
   data-self-controller="${selfPlayer?.controller ?? "SPECTATOR"}"
   data-self-connection="${selfPlayer?.connectionState ?? "SPECTATOR"}"
@@ -3222,6 +3547,7 @@ export function renderBattleScreen(
   </header>
 
   ${renderPresentationRegion(view, visiblePresentation, nowMs)}
+  ${renderEffectQuestion(view, displayedUi, visiblePresentation)}
 
   <section
     class="gf-panel gf-players"
@@ -3281,7 +3607,7 @@ export function renderBattleScreen(
       <h2 id="gf-controls-title">操作</h2>
     </div>
     <p class="gf-controls__prompt" role="status">
-      ${escapeHtml(UI_MODE_LABELS[displayedUi.mode])}
+      ${escapeHtml(controlsPrompt(view, displayedUi, visiblePresentation))}
     </p>
     ${renderInputStatus(view, displayedUi, nowMs)}
     ${
@@ -3437,6 +3763,11 @@ export function sameButtonAfterRedraw<
   return null;
 }
 
+const SCROLLING_TEXTS = [
+  "[data-card-detail] .gf-field-card__effect",
+  ".gf-effect-question"
+] as const;
+
 export function mountBattleScreen(
   container: HTMLElement,
   view: GameViewState,
@@ -3451,7 +3782,6 @@ export function mountBattleScreen(
     latestSnapshot: view
   };
   let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
-  let lastDeadlineTickMs: number | null = null;
   let renderedDeadlineSeconds: number | null = null;
   let disposed = false;
   let exitConfirmOpen = false;
@@ -3473,6 +3803,10 @@ export function mountBattleScreen(
   };
   const drawAndBind = (): void => {
     const renderNow = now();
+    // Long texts scroll, and a redraw comes at least once a second.
+    const scrolled = SCROLLING_TEXTS.map(
+      (selector) => container.querySelector(selector)?.scrollTop ?? 0
+    );
     container.innerHTML = renderBattleScreen(
       currentView,
       currentUi,
@@ -3482,6 +3816,10 @@ export function mountBattleScreen(
       hoveredCardDefinitionId,
       showCastMiracles
     );
+    SCROLLING_TEXTS.forEach((selector, index) => {
+      const text = scrolled[index] ? container.querySelector(selector) : null;
+      if (text) text.scrollTop = scrolled[index] ?? 0;
+    });
     renderedDeadlineSeconds = inputDeadlineRemainingSeconds(
       currentUi,
       renderNow
@@ -3985,13 +4323,6 @@ export function mountBattleScreen(
   };
   const tick = (nowMs = now()): void => {
     if (disposed) return;
-    const presentationBusy =
-      presentation.activeStep !== null ||
-      presentation.pendingSteps.length > 0;
-    if (presentationBusy && lastDeadlineTickMs !== null) {
-      currentUi = extendInputDeadline(currentUi, nowMs - lastDeadlineTickMs);
-    }
-    lastDeadlineTickMs = nowMs;
     const nextPresentation = advancePresentationClock(
       presentation,
       nowMs
@@ -6377,6 +6708,40 @@ export const BATTLE_SCREEN_STYLES = `
   font-size: clamp(7px, 1.3889cqi, 15px);
 }
 
+/* On the field only the beginning fits; the detail shows everything. */
+.gf-field-card__effect[data-custom-effects] {
+  max-block-size: 3.75em;
+  padding-inline-end: 15%;
+  font-size: clamp(7px, 1.2037cqi, 13px);
+  line-height: 1.25;
+}
+
+.gf-card-detail .gf-field-card__effect[data-custom-effects] {
+  max-block-size: none;
+  padding: 2px 6px;
+  overflow-y: auto;
+  font-size: clamp(11px, 1.3889cqi, 15px);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.gf-card-detail .gf-field-card__effect[data-custom-effects="M"] {
+  font-size: clamp(11px, 1.2037cqi, 13px);
+}
+
+.gf-card-detail .gf-field-card__effect[data-custom-effects="L"] {
+  font-size: 11px;
+}
+
+.gf-card-detail .gf-field-card__effect[data-custom-effects] > span {
+  display: block;
+}
+
+.gf-card-detail .gf-field-card__effect[data-custom-effects] > span + span {
+  margin-block-start: 2px;
+  border-block-start: 1px dotted #668888;
+}
+
 .gf-field-card__price,
 .gf-field-card__cost {
   position: absolute;
@@ -6451,6 +6816,7 @@ export const BATTLE_SCREEN_STYLES = `
   visibility: hidden;
 }
 
+.gf-action[data-no-attack="true"] .gf-action__summary,
 .gf-action[data-trade="true"] .gf-action__summary,
 .gf-action[data-hand-action="true"] .gf-action__summary {
   visibility: hidden;
@@ -6484,6 +6850,10 @@ export const BATTLE_SCREEN_STYLES = `
 
 .gf-action__summary dd::before {
   content: "攻";
+}
+
+.gf-action__summary[data-use] dd::before {
+  content: none;
 }
 
 .gf-action__summary[data-element="FIRE"] div:first-child {
@@ -6675,6 +7045,31 @@ export const BATTLE_SCREEN_STYLES = `
   content: "許す";
 }
 
+/* An answer to a custom effect names what the chosen cards will do. */
+.gf-response__actions[data-custom-effect] [data-submit-forgive]::after {
+  content: attr(data-label);
+}
+
+.gf-response__actions[data-custom-effect] [data-submit-reaction] {
+  position: relative;
+}
+
+.gf-response__actions[data-custom-effect] [data-submit-reaction]::after {
+  position: absolute;
+  top: 98.3607%;
+  left: 3.3333%;
+  inline-size: 86.6667%;
+  block-size: 13.1148%;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  color: #4f3f00;
+  background: #ffcc33;
+  box-shadow: 0 2px 0 rgb(125 105 60 / 28%);
+  font-size: clamp(9px, 1.8519cqi, 20px);
+  content: attr(data-label);
+}
+
 .gf-response__actions [data-submit-reaction],
 .gf-action__confirm,
 .gf-action__pray {
@@ -6763,6 +7158,26 @@ export const BATTLE_SCREEN_STYLES = `
 .gf-miracles .gf-card-detail .gf-field-card {
   block-size: 100%;
   aspect-ratio: auto;
+}
+
+.gf-miracles .gf-card-detail:has([data-custom-effects]) {
+  block-size: 77%;
+}
+
+.gf-miracles .gf-card-detail .gf-field-card:has([data-custom-effects]) {
+  grid-template-columns: 20% 80%;
+  grid-template-rows: calc(34 * var(--gf-px)) minmax(0, 1fr);
+}
+
+/* The price moves beside the name, away from the text. */
+.gf-card-detail .gf-field-card:has([data-custom-effects]) .gf-field-card__name {
+  padding-inline-end: calc(48 * var(--gf-px));
+}
+
+.gf-card-detail .gf-field-card:has([data-custom-effects]) .gf-field-card__price {
+  inset: 0 0 auto auto;
+  min-inline-size: calc(44 * var(--gf-px));
+  block-size: calc(32 * var(--gf-px));
 }
 
 .gf-miracles .gf-card-detail + .gf-card-list {
@@ -6975,6 +7390,10 @@ export const BATTLE_SCREEN_STYLES = `
   line-height: 1;
   text-align: center;
   white-space: nowrap;
+}
+
+.gf-hand .gf-card__effect[data-custom-effects] {
+  font-size: clamp(7px, 1.2963cqi, 14px);
 }
 
 .gf-hand .gf-card[data-card-element="FIRE"] .gf-card__effect { color: #e5483a; }
@@ -7373,6 +7792,66 @@ export const BATTLE_SCREEN_STYLES = `
   font-size: clamp(8px, 1.6667cqi, 18px);
 }
 
+/* Below the card on the field, so that both can be read. */
+.gf-presentation[data-presentation-kind="CUSTOM_EFFECT"] {
+  top: 27%;
+  left: 1.8519%;
+  inline-size: 28.2407%;
+  max-block-size: 35%;
+  overflow: hidden;
+}
+
+.gf-presentation[data-presentation-kind="CUSTOM_EFFECT"] .gf-presentation__title {
+  font-size: clamp(12px, 2.2222cqi, 24px);
+}
+
+.gf-presentation[data-presentation-kind="CUSTOM_EFFECT"] .gf-presentation__detail {
+  font-size: clamp(9px, 1.3889cqi, 15px);
+  overflow-wrap: anywhere;
+}
+
+.gf-presentation__outcomes {
+  margin: 1% 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: clamp(9px, 1.3889cqi, 15px);
+  line-height: 1.35;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+/* Below the card that asks, in the lane of the attacker. */
+.gf-effect-question {
+  position: absolute;
+  z-index: 6;
+  top: 27%;
+  left: 1.8519%;
+  inline-size: 28.2407%;
+  max-block-size: 27%;
+  padding: 1% 1.4%;
+  overflow-y: auto;
+  border: calc(4 * var(--gf-px)) solid #dd7799;
+  border-radius: 10px;
+  color: #4f4f4f;
+  background: rgb(238 255 238 / 97%);
+  font-size: clamp(9px, 1.2963cqi, 14px);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.gf-effect-question__title {
+  font-size: 1.1em;
+}
+
+.gf-effect-question p {
+  margin: 3px 0 0;
+}
+
+.gf-effect-question__status strong {
+  display: block;
+  color: #b03060;
+}
+
 .gf-battle-footer {
   position: absolute;
   z-index: 20;
@@ -7687,6 +8166,43 @@ export const BATTLE_SCREEN_STYLES = `
     font-size: 13px;
   }
 
+  .gf-presentation[data-presentation-kind="CUSTOM_EFFECT"] {
+    top: 138px;
+    left: 8px;
+    inline-size: calc(100% - 16px);
+    max-block-size: 240px;
+    padding: 8px 10px;
+    overflow-y: auto;
+  }
+
+  .gf-presentation[data-presentation-kind="CUSTOM_EFFECT"] .gf-presentation__title {
+    font-size: 17px;
+  }
+
+  .gf-presentation[data-presentation-kind="CUSTOM_EFFECT"]
+    :is(.gf-presentation__detail, .gf-presentation__outcomes) {
+    font-size: 13px;
+  }
+
+  /* The button below says the defense, too. */
+  .gf-battle-screen:has(.gf-effect-question) .gf-action__defense-summary {
+    display: none;
+  }
+
+  /* Over the free part of the field, so that the hand stays where it is. */
+  .gf-effect-question {
+    position: relative;
+    grid-area: action;
+    align-self: end;
+    inset: auto;
+    inline-size: auto;
+    max-block-size: 145px;
+    margin: 0 8px 3px;
+    padding: 5px 8px;
+    border-width: 2px;
+    font-size: 12px;
+  }
+
   .gf-guardian-summon {
     top: 170px;
     inline-size: 180px;
@@ -7905,6 +8421,33 @@ export const BATTLE_SCREEN_STYLES = `
     font-size: 12px;
   }
 
+  .gf-battle-screen[data-effect-cards="true"] .gf-miracles {
+    block-size: 134px;
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .gf-miracles .gf-card-detail:has([data-custom-effects]) {
+    block-size: 100%;
+  }
+
+  .gf-miracles .gf-card-detail .gf-field-card:has([data-custom-effects]) {
+    grid-template-columns: 40px minmax(0, 1fr);
+    grid-template-rows: 20px minmax(0, 1fr);
+  }
+
+  .gf-card-detail .gf-field-card:has([data-custom-effects]) .gf-field-card__name {
+    padding-inline-end: 36px;
+  }
+
+  .gf-card-detail .gf-field-card:has([data-custom-effects]) .gf-field-card__price {
+    min-inline-size: 32px;
+    block-size: 19px;
+  }
+
+  .gf-card-detail .gf-field-card__effect[data-custom-effects] {
+    padding: 2px 4px;
+  }
+
   .gf-hand::before {
     content: none;
   }
@@ -7954,7 +8497,9 @@ export const BATTLE_SCREEN_STYLES = `
     font-size: 11px;
   }
 
+  /* Below the fixed bar when the page is taller than the screen. */
   .gf-battle-footer {
+    z-index: 2;
     padding-inline: 12px 8px;
   }
 
@@ -8067,7 +8612,13 @@ export const BATTLE_SCREEN_STYLES = `
     box-shadow: none;
   }
 
+  .gf-response__actions[data-custom-effect] button {
+    font-size: 18px;
+  }
+
   .gf-action__pray::after,
+  .gf-response__actions[data-custom-effect]
+    :is([data-submit-reaction], [data-submit-forgive])::after,
   .gf-response__actions [data-submit-forgive]::after {
     content: none;
   }

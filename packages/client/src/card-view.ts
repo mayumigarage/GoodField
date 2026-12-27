@@ -8,6 +8,7 @@ import type {
   Element
 } from "../../shared/src/card-types.ts";
 import { customCardText } from "../../shared/src/custom-card.ts";
+import { customEffectText } from "../../shared/src/custom-effect.ts";
 import type {
   CustomCard,
   CustomCardCategory
@@ -39,6 +40,22 @@ export function cardText(
     ?.nameTextKey.replace(/\.name$/u, "");
   return (key === undefined ? undefined : texts[key]) ??
     { name: cardDefinitionId, effect: "" };
+}
+
+/**
+ * What a custom card with effects does, one entry for the basic part and one
+ * for each effect; null for every other card.
+ */
+export function cardEffectLines(
+  cardDefinitionId: string,
+  customCards: readonly CustomCard[] = []
+): { basic: string; effects: string[] } | null {
+  const custom = findCustomCard(cardDefinitionId, customCards);
+  if (!custom?.effects?.length) return null;
+  return {
+    basic: customCardText({ ...custom, effects: [] }).effect,
+    effects: custom.effects.map(customEffectText)
+  };
 }
 
 export const CALAMITY_LABELS: Readonly<Record<Calamity, string>> = {

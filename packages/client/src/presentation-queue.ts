@@ -3,6 +3,13 @@ import type {
   GameViewState,
   RealtimeMatchMessage
 } from "../../shared/src/protocol.ts";
+import {
+  customEffectQuestionOf,
+  customEffectSourceOf,
+  endsCustomEffect,
+  isCustomEffectOutcome,
+  latestCustomEffect
+} from "./custom-effect-view.ts";
 
 export type PresentationTimingProfile = {
   profileId: string;
@@ -33,6 +40,15 @@ export const HAND_REDRAW_LEAD_MS = 1_000;
 export const HAND_REDRAW_HOLD_MS = 1_900;
 // The original 御乱心 badge stays up for ~1.5 s before the first confused act.
 export const CONFUSION_NOTICE_HOLD_MS = 1_500;
+
+/** How long the text of a custom effect that begins stays up. */
+export const CUSTOM_EFFECT_NOTICE_MS = 1_250;
+/** From this many players on, asking one after another plays faster. */
+const QUICK_QUESTION_TOTAL = 4;
+/** The clock ticks four times a second, so nothing can be shorter. */
+const SHORTEST_STEP_MS = 250;
+/** What the custom effects of one batch may take before they speed up. */
+export const CUSTOM_EFFECT_BATCH_MS = 10_000;
 
 export const OFFICIAL_WEB_2026_07_25: PresentationTimingProfile = {
   profileId: "OFFICIAL_WEB_2026_07_25",
@@ -95,6 +111,7 @@ export type PresentationStageKind =
   | "GUARDIAN"
   | "CALAMITY"
   | "AUTOMATIC_EFFECT"
+  | "CUSTOM_EFFECT"
   | "TRADE"
   | "RESULT"
   | "SYSTEM";
@@ -161,6 +178,8 @@ export type PresentationStep = {
   stageIndex: number;
   stageCount: number;
   durationMs: number;
+  /** Changes of one custom effect that are shown together as a list. */
+  outcomes?: readonly DomainEvent[];
 };
 
 export type ActivePresentationStep = {
@@ -230,6 +249,23 @@ function stagedCardReveal(
   }));
 }
 
+function isQuickQuestion(event: DomainEvent | null): boolean {
+  return (customEffectQuestionOf(event)?.total ?? 0) >= QUICK_QUESTION_TOTAL;
+}
+
+function questionAnsweredBy(
+  { reactionId }: Extract<DomainEvent, { type: "REACTION_DECLARED" }>,
+  priorEvents: readonly DomainEvent[]
+): DomainEvent | null {
+  return (
+    priorEvents.findLast(
+      (event) =>
+        event.type === "ATTACK_CREATED" &&
+        reactionId.startsWith(`${event.attack.attackId}:`)
+    ) ?? null
+  );
+}
+
 function definitionsForEvent(
   event: DomainEvent,
   profile: PresentationTimingProfile,
@@ -273,8 +309,17 @@ function definitionsForEvent(
         return stages;
       }
       return [{ kind: "ACTION", durationMs: profile.stageGapMs }];
+    case "CUSTOM_EFFECT_TRIGGERED":
+      return [{ kind: "CUSTOM_EFFECT", durationMs: CUSTOM_EFFECT_NOTICE_MS }];
     case "ATTACK_CREATED":
-      return [{ kind: "TARGET", durationMs: profile.attackStageMs }];
+      return [
+        {
+          kind: "TARGET",
+          durationMs: isQuickQuestion(event)
+            ? SHORTEST_STEP_MS
+            : profile.attackStageMs
+        }
+      ];
     case "ATTACK_REDIRECTED":
       // The defender's card stays up under the "deflected" notice, then the
       // attack card slides to the new actor's side.
@@ -292,7 +337,9 @@ function definitionsForEvent(
       return stagedCardReveal(
         (event.defenseCardDefinitionIds?.length ?? 0) +
           (event.defenseLearnedMiracleDefinitionIds?.length ?? 0),
-        profile.attackStageMs,
+        isQuickQuestion(questionAnsweredBy(event, priorEvents))
+          ? SHORTEST_STEP_MS
+          : profile.attackStageMs,
         "REACTION"
       );
     case "ATTACK_STOPPED":
@@ -511,6 +558,144 @@ export function presentationStepsForEvent(
   }));
 }
 
+/** Changes without a picture of their own always need the list. */
+const UNPICTURED_OUTCOMES: ReadonlySet<DomainEvent["type"]> = new Set([
+  "ARTIFACT_REMOVED",
+  "LEARNED_MIRACLE_REMOVED",
+  "CARD_TRANSFERRED"
+]);
+
+function outcomeListStep(
+  outcomes: readonly [DomainEvent, ...DomainEvent[]],
+  quick: boolean
+): PresentationStep {
+  const [event] = outcomes;
+  return {
+    stepId: `${event.eventSeq}:0:CUSTOM_EFFECT`,
+    eventSeq: event.eventSeq,
+    event,
+    kind: "CUSTOM_EFFECT",
+    stageIndex: 0,
+    stageCount: 1,
+    durationMs: Math.min(quick ? 750 : 2_000, 750 + outcomes.length * 250),
+    outcomes
+  };
+}
+
+/**
+ * The steps of new events. One custom effect can change dozens of things, so
+ * several changes in a row become one list, and a batch with very many effects
+ * plays faster: the buttons stay locked until everything has been shown.
+ */
+function presentationStepsForBatch(
+  newEvents: readonly DomainEvent[],
+  recentEvents: readonly DomainEvent[],
+  profile: PresentationTimingProfile,
+  customCards: GameViewState["customCards"]
+): PresentationStep[] {
+  const steps: PresentationStep[] = [];
+  const effectSteps = new Set<PresentationStep>();
+  const priorEvents = recentEvents.slice(
+    0,
+    recentEvents.length - newEvents.length
+  );
+  let applying = latestCustomEffect(priorEvents) !== null;
+  let quick = isQuickQuestion(
+    priorEvents.findLast((event) => customEffectSourceOf(event) !== null) ??
+      null
+  );
+  let outcomes: DomainEvent[] = [];
+  let outcomeSteps: PresentationStep[] = [];
+  const push = (added: readonly PresentationStep[]): void => {
+    for (const step of added) {
+      steps.push(step);
+      if (applying) effectSteps.add(step);
+    }
+  };
+  const flush = (): void => {
+    const [first, ...others] = outcomes;
+    if (
+      first &&
+      (others.length > 0 || UNPICTURED_OUTCOMES.has(first.type))
+    ) {
+      push([outcomeListStep([first, ...others], quick)]);
+      // The other changes count as played together with the first one.
+      push(others.map((event) => ({
+        stepId: `${event.eventSeq}:0:SYSTEM`,
+        eventSeq: event.eventSeq,
+        event,
+        kind: "SYSTEM",
+        stageIndex: 0,
+        stageCount: 1,
+        durationMs: 0
+      })));
+    } else {
+      push(outcomeSteps);
+    }
+    outcomes = [];
+    outcomeSteps = [];
+  };
+  for (const event of newEvents) {
+    const eventSteps = presentationStepsForEvent(event, profile, recentEvents);
+    if (customEffectSourceOf(event)) {
+      flush();
+      applying = true;
+      quick = isQuickQuestion(event);
+      push(eventSteps);
+    } else if (endsCustomEffect(event)) {
+      flush();
+      applying = false;
+      push(eventSteps);
+    } else if (
+      applying &&
+      isCustomEffectOutcome(event, recentEvents, customCards)
+    ) {
+      outcomes.push(event);
+      outcomeSteps.push(...eventSteps);
+    } else {
+      if (eventSteps.some(({ durationMs }) => durationMs > 0)) flush();
+      push(eventSteps);
+    }
+  }
+  flush();
+  const effectMs = [...effectSteps].reduce(
+    (total, { durationMs }) => total + durationMs,
+    0
+  );
+  if (effectMs <= CUSTOM_EFFECT_BATCH_MS) return steps;
+  return steps.map((step) =>
+    effectSteps.has(step) && step.durationMs > SHORTEST_STEP_MS
+      ? {
+          ...step,
+          durationMs: Math.max(
+            SHORTEST_STEP_MS,
+            Math.floor(
+              (step.durationMs * CUSTOM_EFFECT_BATCH_MS) /
+                effectMs /
+                SHORTEST_STEP_MS
+            ) * SHORTEST_STEP_MS
+          )
+        }
+      : step
+  );
+}
+
+const RECENT_EVENT_LIMIT = 128;
+
+/** Scenes look back from the step on screen, so nothing unplayed is dropped. */
+function trimRecentEvents(
+  events: readonly DomainEvent[],
+  firstUnplayedSeq: number
+): DomainEvent[] {
+  const firstUnplayed = events.findIndex(
+    ({ eventSeq }) => eventSeq >= firstUnplayedSeq
+  );
+  const kept = firstUnplayed < 0 ? events.length : firstUnplayed;
+  return events.slice(
+    Math.max(0, Math.min(kept, events.length) - RECENT_EVENT_LIMIT)
+  );
+}
+
 function completeActiveStep(
   state: PresentationQueueState
 ): PresentationQueueState {
@@ -593,7 +778,13 @@ export function enqueuePresentationEvents(
   const newEvents = [...events]
     .sort((left, right) => left.eventSeq - right.eventSeq)
     .filter(({ eventSeq }) => eventSeq > advanced.lastQueuedEventSeq);
-  const recentEvents = [...advanced.recentEvents, ...newEvents].slice(-128);
+  const recentEvents = trimRecentEvents(
+    [...advanced.recentEvents, ...newEvents],
+    advanced.activeStep?.step.eventSeq ??
+      advanced.pendingSteps[0]?.eventSeq ??
+      newEvents[0]?.eventSeq ??
+      Infinity
+  );
   const grantReasons = new Map(
     recentEvents
       .filter(
@@ -602,8 +793,11 @@ export function enqueuePresentationEvents(
       )
       .map(({ obligation }) => [obligation.obligationId, obligation.reason])
   );
-  const newSteps = newEvents.flatMap((event) =>
-    presentationStepsForEvent(event, advanced.profile, recentEvents)
+  const newSteps = presentationStepsForBatch(
+    newEvents,
+    recentEvents,
+    advanced.profile,
+    snapshot.customCards
   );
   const pendingSteps = [
     ...advanced.pendingSteps,

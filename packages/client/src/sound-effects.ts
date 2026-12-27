@@ -156,6 +156,13 @@ export function isDefensePenalty(
   for (let index = priorEvents.length - 1; index >= 0; index -= 1) {
     const prior = priorEvents[index];
     if (!prior || prior.eventSeq >= event.eventSeq) continue;
+    // Others answer custom effects before the defender's own card acts.
+    if (
+      prior.type === "ATTACK_CREATED" &&
+      prior.deferredTargetedCardEffect?.kind === "CUSTOM_EFFECT"
+    ) {
+      continue;
+    }
     if (ACTION_BOUNDARY_TYPES.has(prior.type)) return false;
     if (
       prior.type === "REACTION_DECLARED" &&
@@ -212,6 +219,9 @@ export function soundEffectForEvent(
     case "RESOURCE_CHANGED":
       if (event.delta === 0) return "noChange";
       if (event.delta < 0) {
+        if (event.resource === "HP" && event.reason === "CARD_EFFECT") {
+          return "damage";
+        }
         if (event.resource !== "HP" || event.reason !== "COUNTER") return null;
         // The ascension bow's arrow lands as ordinary damage; any other
         // COUNTER loss is a defense card's 反撃.
@@ -257,6 +267,8 @@ export function soundEffectForEvent(
     case "DEMON_APPEARED":
     case "PHENOMENON_SELECTED":
       return "mystery";
+    case "CUSTOM_EFFECT_TRIGGERED":
+      return event.chanceSucceeded === false ? "miss" : null;
     case "HIT_ROLLED":
       return event.hit ? "hit" : "miss";
     case "ATTACK_REDIRECTED":
@@ -292,12 +304,25 @@ export function soundEffectForEvent(
  * bow card, and 「神器一新」 follows the flash of the defense card.
  */
 export function soundEffectForPresentationStep(
-  step: Pick<PresentationStep, "event" | "stageIndex">,
+  step: Pick<PresentationStep, "event" | "stageIndex" | "outcomes">,
   selfPlayerId: string | null,
   priorEvents: readonly DomainEvent[] = [],
   customCards?: readonly CustomCard[]
 ): SoundEffect | null {
   const { event, stageIndex } = step;
+  // Changes shown together are heard once, as the first that has a sound.
+  if (step.outcomes) {
+    for (const outcome of step.outcomes) {
+      const effect = soundEffectForEvent(
+        outcome,
+        selfPlayerId,
+        priorEvents,
+        customCards
+      );
+      if (effect) return effect;
+    }
+    return null;
+  }
   if (event.type === "ASCENSION_BOW_TRIGGERED" && stageIndex > 0) {
     return event.hit ? "hit" : "miss";
   }
