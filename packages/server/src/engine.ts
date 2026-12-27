@@ -4126,10 +4126,16 @@ function continueConfusionActions(context: EngineContext): void {
       });
       continue;
     }
-    const power = primaryAttackAmount(
+    const basePower = primaryAttackAmount(
       candidate.source.definition,
       actorMpBefore
     );
+    // No standard attack doubles itself; a custom weapon or miracle can.
+    const power =
+      basePower !== null &&
+      hasSpecialEffect(candidate.source.definition, "DOUBLE_ATTACK")
+        ? basePower * 2
+        : basePower;
     if (power === null) {
       emit(context, {
         type: "CONFUSION_ACTION_COMPLETED",

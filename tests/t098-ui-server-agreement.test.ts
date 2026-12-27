@@ -43,6 +43,7 @@ import type {
   PlayerState
 } from "../packages/shared/src/model.ts";
 import type { GameViewState } from "../packages/shared/src/protocol.ts";
+import { SPECIAL_CARDS, specialDeck } from "./fixtures/custom-special-cards.ts";
 
 const NOW = "2026-12-27T00:00:00.000Z";
 
@@ -201,25 +202,36 @@ const RICH_POOL = STANDARD_CARD_DEFINITIONS.filter(
     instructions.some(({ kind }) => kind === "SPECIAL" || kind === "HIT_RATE")
 ).map(({ cardDefinitionId }) => cardDefinitionId);
 
+type Pools = {
+  rich: readonly string[];
+  any: readonly string[];
+  miracles: readonly string[];
+};
+
+const STANDARD_POOLS: Pools = {
+  rich: RICH_POOL,
+  any: NORMAL_GRANT_POOL.map(({ key }) => key),
+  miracles: STANDARD_CARD_DEFINITIONS
+    .filter(({ category }) => category === "MIRACLE")
+    .map(({ cardDefinitionId }) => cardDefinitionId)
+};
+
 /** The same input with a hand full of cards that combine in special ways. */
 function withRichHand(
   state: MatchState,
-  pick: (below: number) => number
+  pick: (below: number) => number,
+  pools: Pools = STANDARD_POOLS
 ): MatchState {
   const playerId = pendingInputPlayerId(state)!;
-  const any = NORMAL_GRANT_POOL.map(({ key }) => key);
-  const miracles = STANDARD_CARD_DEFINITIONS
-    .filter(({ category }) => category === "MIRACLE")
-    .map(({ cardDefinitionId }) => cardDefinitionId);
   return withPlayer(state, playerId, {
     mp: pick(16),
     hand: Array.from({ length: 8 }, (_, index) => {
-      const pool = index < 6 ? RICH_POOL : any;
+      const pool = index < 6 ? pools.rich : pools.any;
       return card(pool[pick(pool.length)]!, index);
     }),
     learnedMiracles: Array.from({ length: 3 }, (_, index) => ({
       learnedMiracleId: `learned-${index}`,
-      cardDefinitionId: miracles[pick(miracles.length)]!
+      cardDefinitionId: pools.miracles[pick(pools.miracles.length)]!
     }))
   });
 }
@@ -272,6 +284,48 @@ test("T-098 whatever the screen can confirm, the server accepts", () => {
   for (const reason of [SELF_TARGET, NO_MP, ONE_KIND]) {
     assert.ok((refusals.get(reason) ?? 0) > 0, reason);
   }
+});
+
+test("T-098 the same with custom cards that have every special", () => {
+  const deck = specialDeck();
+  const ids = SPECIAL_CARDS.map(({ cardDefinitionId }) => cardDefinitionId);
+  const miracles = SPECIAL_CARDS
+    .filter(({ category }) => category === "MIRACLE")
+    .map(({ cardDefinitionId }) => cardDefinitionId);
+  const pools: Pools = {
+    rich: ids,
+    any: [...ids, ...STANDARD_POOLS.rich],
+    miracles
+  };
+  const refusals = new Map<string, number>();
+  let confirmed = 0;
+  let reactions = 0;
+  for (let round = 0; round < 4; round += 1) {
+    const pick = numbers(980 + round);
+    let state = start(`t098-special-${round}`, deck);
+    for (let turn = 0; turn < 30 && state.phase !== "MATCH_ENDED"; turn += 1) {
+      const playerId = pendingInputPlayerId(state);
+      assert.ok(playerId);
+      if (state.phase === "REACTION_SELECTION") reactions += 1;
+      // Half of the time the whole table dreams, from this input on.
+      const dreaming = round % 2 === 0
+        ? withPlayer(state, playerId, { calamities: { DREAM: true } })
+        : state;
+      confirmed += checkEverySelection(dreaming, refusals);
+      const rich = withRichHand(dreaming, pick, pools);
+      confirmed += checkEverySelection(rich, refusals);
+      // The rich hand is only checked: its cards would repeat between players.
+      const command = chooseCpuCommand(projectGameView(dreaming, playerId), {
+        seed: `t098-special-${round}-${turn}`,
+        occurredAt: NOW
+      });
+      assert.ok(command);
+      const result = handleCommand(dreaming, command, "HUMAN");
+      assert.ok(result.ok, result.ok ? "" : `${result.message} ${turn}`);
+      state = result.state;
+    }
+  }
+  assert.ok(confirmed > 2_000 && reactions > 10, `${confirmed} ${reactions}`);
 });
 
 type Selected = { state: MatchState; view: GameViewState; ui: UiInteractionState };

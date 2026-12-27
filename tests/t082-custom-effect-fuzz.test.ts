@@ -17,6 +17,11 @@ import {
   CUSTOM_CARD_CURES,
   CUSTOM_CARD_ELEMENTS,
   CUSTOM_CARD_HIT_RATES,
+  CUSTOM_CARD_SPECIALS_BY_KIND,
+  CUSTOM_MIRACLE_ANSWERS,
+  CUSTOM_SPECIAL_MIRACLE_FORMS,
+  CUSTOM_WEAPON_ANSWERS,
+  checkCustomCards,
   CUSTOM_MIRACLE_ELEMENTS,
   CUSTOM_MIRACLE_FORMS,
   CUSTOM_MIRACLE_MP_COST
@@ -182,9 +187,45 @@ function randomEffect(
   }
 }
 
+/** Draws specials until the validation accepts the card with them. */
+function withSpecials(
+  rng: Random,
+  kind: CustomCardKind,
+  card: Record<string, unknown>
+): unknown {
+  const usable = CUSTOM_CARD_SPECIALS_BY_KIND[kind];
+  const required = kind === "DEFENSE_MIRACLE" || kind === "SUPPORT_MIRACLE";
+  for (;;) {
+    const count = rng.pick(required ? [1, 1, 2] : [0, 0, 1, 2, 3]);
+    if (count === 0 || usable.length === 0) return card;
+    const specials = new Set(
+      Array.from({ length: count }, () => rng.pick(usable))
+    );
+    const answers = [
+      ...CUSTOM_WEAPON_ANSWERS,
+      ...CUSTOM_MIRACLE_ANSWERS,
+      "REFLECT_ANYTHING",
+      "FILTER_ATTACK_ELEMENT"
+    ].some((answer) => specials.has(answer as never));
+    const bare =
+      // Armor without a defense is rare enough to need help.
+      kind === "ARMOR" && answers && rng.below(2) === 0
+        ? { ...card, defense: 0, effects: [] }
+        : kind === "GOODS"
+          ? { ...card, hp: 0, mp: 0, cure: "NONE", effects: [] }
+          : card;
+    const candidate = { ...bare, specials: [...specials] };
+    const checked = checkCustomCards([candidate], 3);
+    if (checked.issues.length === 0) return checked.cards[0];
+  }
+}
+
 function randomMiracle(rng: Random, index: number): unknown {
-  const form = rng.pick(CUSTOM_MIRACLE_FORMS);
-  return {
+  const form = rng.pick([
+    ...CUSTOM_MIRACLE_FORMS,
+    ...CUSTOM_SPECIAL_MIRACLE_FORMS
+  ]);
+  return withSpecials(rng, `${form}_MIRACLE`, {
     cardDefinitionId: `custom-f${index}`,
     name: `無作為${index}`,
     category: "MIRACLE",
@@ -200,11 +241,13 @@ function randomMiracle(rng: Random, index: number): unknown {
             rng.below(3) > 0 ? null : rng.pick(CUSTOM_EFFECT_CALAMITIES)
         }
       : {}),
-    effects: Array.from({ length: 1 + rng.below(3) }, () =>
-      randomEffect(rng, `${form}_MIRACLE`)
-    ),
+    effects: form === "DEFENSE"
+      ? []
+      : Array.from({ length: 1 + rng.below(3) }, () =>
+          randomEffect(rng, `${form}_MIRACLE`)
+        ),
     imageId: null
-  };
+  });
 }
 
 function randomCard(rng: Random, index: number): unknown {
@@ -215,7 +258,7 @@ function randomCard(rng: Random, index: number): unknown {
       : rng.pick(["WEAPON", "ARMOR", "GOODS", "MIRACLE"] as const);
   if (category === "MIRACLE") return randomMiracle(rng, index);
   const additive = category === "WEAPON" && index > 0 && rng.below(4) === 0;
-  return {
+  const card = {
     cardDefinitionId: `custom-f${index}`,
     name: `無作為${index}`,
     category,
@@ -243,6 +286,8 @@ function randomCard(rng: Random, index: number): unknown {
     ),
     imageId: null
   };
+  // The first one has to stay a primary weapon.
+  return index === 0 ? card : withSpecials(rng, category, card);
 }
 
 function randomDeck(rng: Random): DeckPreset {
@@ -294,6 +339,43 @@ function comparable(events: readonly DomainEvent[]): unknown {
       ? { ...event, calamities: [...event.calamities].sort() }
       : event
   );
+}
+
+/**
+ * CPUs never add a card to an attack, so one is added for them now and then.
+ * Additions that the server refuses are the screen's business (t098).
+ */
+function composedAttack(
+  state: MatchState,
+  rng: Random
+): MatchState | null {
+  const actorId = pendingInputPlayerId(state);
+  if (!actorId || rng.below(2) === 0) return null;
+  const view = projectGameView(state, actorId);
+  for (const action of view.self?.legalActions ?? []) {
+    if (action.type !== "DECLARE_ACTION") continue;
+    const target = action.targetPlayerIds.find((id) => id !== actorId);
+    const additions = [
+      ...action.additiveCardInstanceIds.map((id) => [[id], []]),
+      ...action.additiveLearnedMiracleIds.map((id) => [[], [id]])
+    ] as [string[], string[]][];
+    if (!target || additions.length === 0) continue;
+    const [cardIds, miracleIds] = rng.pick(additions);
+    const result = handleCommand(state, {
+      matchId: state.matchId,
+      commandId: `composed-${state.revision}`,
+      actorId,
+      expectedRevision: state.revision,
+      type: "DECLARE_ACTION",
+      cardInstanceIds: [...new Set([...action.cardInstanceIds, ...cardIds])],
+      learnedMiracleIds: [
+        ...new Set([...action.learnedMiracleIds, ...miracleIds])
+      ],
+      targetPlayerId: target
+    }, "CPU");
+    if (result.ok) return result.state;
+  }
+  return null;
 }
 
 /** Every single choice the view offers has to be accepted. */
@@ -391,6 +473,14 @@ test("T-082 matches with random valid cards go on, repeat and resume", (context)
         offerCount += assertOffersAccepted(state);
       }
       if (state.customEffectRun) resumedQuestions += 1;
+      const composed = composedAttack(state, random(`${seed}-${turn}`));
+      if (composed) {
+        const same = composedAttack(resumed, random(`${seed}-${turn}`));
+        assert.ok(same, seed);
+        state = { ...composed, processedCommands: {}, randomLog: [] };
+        resumed = stored({ ...same, processedCommands: {}, randomLog: [] });
+        continue;
+      }
       const advanced = advanceCpuControllers(state, NOW, 1);
       const again = advanceCpuControllers(resumed, NOW, 1);
       assert.equal(advanced.commands.length, 1, `${seed} is stuck at ${turn}`);
@@ -441,7 +531,10 @@ test("T-082 matches with random valid cards go on, repeat and resume", (context)
   assert.ok(mostEvents <= MAX_EVENTS_PER_COMMAND, `${mostEvents}`);
   assert.ok(seen.has("CUSTOM_EFFECT_TRIGGERED"));
   assert.ok(resumedQuestions > 0);
-  assert.deepEqual([...castAgain].sort(), ["ATTACK", "EFFECT"]);
+  // CPUs cast no support miracle again: those only join composed attacks.
+  // Defense miracles come up again only among thousands of cards.
+  assert.ok(castAgain.has("ATTACK") && castAgain.has("EFFECT"));
+  if (CARD_COUNT >= 4_000) assert.ok(castAgain.has("DEFENSE"));
   context.diagnostic(
     `${decks * CARDS_PER_DECK} cards, ${decks} matches (${ended} decided), ` +
     `${commandCount} commands, ${offerCount} offers, ` +
