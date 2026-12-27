@@ -23,6 +23,7 @@ import {
   canDefenseBlock,
   canPray,
   hasCounterOrFilterEffect,
+  isArtifactOnSale,
   isDiscardableDefinition,
   isSupportedDirectAction,
   isSupportiveDirectAction,
@@ -205,7 +206,10 @@ export function legalActionsFor(
     state.pendingAction.attack.targetPlayerId === playerId
   ) {
     const attack = state.pendingAction.attack;
-    const canFilterElement = player.hand.some((card) =>
+    const usableHand = player.hand.filter(
+      ({ instanceId }) => !isArtifactOnSale(state, instanceId)
+    );
+    const canFilterElement = usableHand.some((card) =>
       instructionsOfKind(definitionFor(card), "SPECIAL").some(
         ({ operation }) => operation === "FILTER_ATTACK_ELEMENT"
       )
@@ -256,7 +260,7 @@ export function legalActionsFor(
         (definition.mpCost ?? 0) <= player.mp
       );
     };
-    const defenseCardInstanceIds = player.hand
+    const defenseCardInstanceIds = usableHand
       .filter((card) => cardCanReact(definitionFor(card), effectiveAttackElement))
       .map(({ instanceId }) => instanceId);
     const filterOnlyCardInstanceIds = player.hand

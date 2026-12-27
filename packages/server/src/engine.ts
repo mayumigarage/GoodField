@@ -2712,7 +2712,24 @@ function resolveDeferredTargetedCardEffect(
       effect.productCardInstanceId
     );
     if (!product) {
-      throw new Error("Deferred sold artifact disappeared");
+      // Nothing is left to sell, so nobody pays and the turn ends normally.
+      emit(context, {
+        type: "TRADE_RESOLVED",
+        tradeId: effect.tradeId,
+        actorId: actionOwnerId,
+        targetPlayerId,
+        offeredCardInstanceId: effect.productCardInstanceId,
+        resolution: "DECLINED"
+      });
+      completeAttack(
+        context,
+        actionOwnerId,
+        pending.attackerGrantCount,
+        pending.defenseGrantCounts,
+        pending.revivalGrantCounts,
+        pending.completion
+      );
+      return;
     }
     let hpLoss = 0;
     if (targetPlayerId !== actionOwnerId) {
@@ -2794,7 +2811,7 @@ function resolveDeferredTargetedCardEffect(
       throw new Error(`Unknown card definition ${offered.cardDefinitionId}`);
     }
     const price = definition.price ?? 0;
-    const canAfford = canPayPrice(buyer, price);
+    const couldAfford = canPayPrice(buyer, price);
     for (const [playerId, grantCount] of Object.entries(
       pending.defenseGrantCounts
     )) {
@@ -2802,6 +2819,26 @@ function resolveDeferredTargetedCardEffect(
         resolveNormalGrant(context, playerId, "DEFENSE_USED");
       }
     }
+    // The grants can discard or steal the drawn artifact, and a demon can hurt
+    // the buyer. An offer that nobody could answer would stop the match.
+    const buyerNow = context.state.players[actionOwnerId];
+    if (
+      !buyerNow?.alive ||
+      !getCard(context.state, targetPlayerId, offered.instanceId)
+    ) {
+      emit(context, {
+        type: "TRADE_RESOLVED",
+        tradeId: effect.tradeId,
+        actorId: actionOwnerId,
+        targetPlayerId,
+        offeredCardInstanceId: offered.instanceId,
+        resolution: "DECLINED"
+      });
+      resolveNormalGrant(context, actionOwnerId, "CARD_USED");
+      finishTurn(context, actionOwnerId);
+      return;
+    }
+    const canAfford = couldAfford && canPayPrice(buyerNow, price);
     emit(context, {
       type: "TRADE_OFFERED",
       tradeId: effect.tradeId,
@@ -4759,6 +4796,19 @@ function handleDeclareAction(
   return null;
 }
 
+/** Whether the card is being sold, so that its owner cannot use it meanwhile. */
+export function isArtifactOnSale(
+  state: MatchState,
+  cardInstanceId: string
+): boolean {
+  return (
+    state.pendingAction?.kind === "ATTACK" &&
+    state.pendingAction.deferredTargetedCardEffect?.kind === "SELL" &&
+    state.pendingAction.deferredTargetedCardEffect.productCardInstanceId ===
+      cardInstanceId
+  );
+}
+
 function handleReaction(
   context: EngineContext,
   command: Extract<GameCommand, { type: "DECLARE_REACTION" }>
@@ -4798,6 +4848,17 @@ function handleReaction(
     return fail(context.state, "CARD_NOT_FOUND", "A defense card is not in hand");
   }
   const cards = selected.filter((card) => card !== null);
+  if (
+    command.defenseCardInstanceIds.some((instanceId) =>
+      isArtifactOnSale(context.state, instanceId)
+    )
+  ) {
+    return fail(
+      context.state,
+      "INVALID_CARD_SELECTION",
+      "An artifact on sale cannot be used to react"
+    );
+  }
   if (
     context.state.players[command.actorId]?.calamities.FLASH &&
     cards.length > 1
