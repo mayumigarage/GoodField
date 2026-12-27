@@ -648,7 +648,18 @@ function renderMiracle(
         <span class="gf-card__name">${escapeHtml(text.name)}</span>${
           renderCustomNote(miracle.cardDefinitionId, view.customCards)
         }
-        <span class="gf-card__effect">${escapeHtml(text.effect)}</span>
+        ${
+          cardEffectLines(miracle.cardDefinitionId, view.customCards)
+            ? `<span class="gf-card__effect" title="${escapeHtml(text.effect)}"
+              data-custom-effects="true">${
+                escapeHtml(handCardEffect(
+                  miracle.cardDefinitionId,
+                  text.effect,
+                  view.customCards
+                ))
+              }</span>`
+            : `<span class="gf-card__effect">${escapeHtml(text.effect)}</span>`
+        }
         ${reason}
       </button>
     </li>`;
@@ -6716,6 +6727,11 @@ export const BATTLE_SCREEN_STYLES = `
   line-height: 1.25;
 }
 
+/* The text leaves room for the MP at the edge only. */
+.gf-field-card:has([data-custom-effects]) .gf-field-card__cost {
+  right: 1.5%;
+}
+
 .gf-card-detail .gf-field-card__effect[data-custom-effects] {
   max-block-size: none;
   padding: 2px 6px;
@@ -7169,12 +7185,13 @@ export const BATTLE_SCREEN_STYLES = `
   grid-template-rows: calc(34 * var(--gf-px)) minmax(0, 1fr);
 }
 
-/* The price moves beside the name, away from the text. */
+/* The price or the MP moves beside the name, away from the text. */
 .gf-card-detail .gf-field-card:has([data-custom-effects]) .gf-field-card__name {
   padding-inline-end: calc(48 * var(--gf-px));
 }
 
-.gf-card-detail .gf-field-card:has([data-custom-effects]) .gf-field-card__price {
+.gf-card-detail .gf-field-card:has([data-custom-effects])
+  :is(.gf-field-card__price, .gf-field-card__cost) {
   inset: 0 0 auto auto;
   min-inline-size: calc(44 * var(--gf-px));
   block-size: calc(32 * var(--gf-px));
@@ -8439,7 +8456,8 @@ export const BATTLE_SCREEN_STYLES = `
     padding-inline-end: 36px;
   }
 
-  .gf-card-detail .gf-field-card:has([data-custom-effects]) .gf-field-card__price {
+  .gf-card-detail .gf-field-card:has([data-custom-effects])
+  :is(.gf-field-card__price, .gf-field-card__cost) {
     min-inline-size: 32px;
     block-size: 19px;
   }

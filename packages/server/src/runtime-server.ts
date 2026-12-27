@@ -204,6 +204,12 @@ function containedFile(root: string, relativePath: string): string | null {
   return null;
 }
 
+/** The deck editor tries a card out with the rules engine in the browser. */
+const BROWSER_SERVER_MODULES: ReadonlySet<string> = new Set([
+  "server/src/engine.js",
+  "server/src/custom-effects.js"
+]);
+
 function staticCandidate(
   pathname: string,
   staticDirectory: string,
@@ -225,7 +231,8 @@ function staticCandidate(
     const relativePath = decodedPath.slice("/assets/".length);
     if (
       !relativePath.startsWith("client/") &&
-      !relativePath.startsWith("shared/")
+      !relativePath.startsWith("shared/") &&
+      !BROWSER_SERVER_MODULES.has(relativePath)
     ) {
       return null;
     }

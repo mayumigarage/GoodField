@@ -117,15 +117,14 @@ export type CustomMiracle =
     >
   | CustomMiracleOf<"EFFECT", unknown>;
 
-/**
- * A card made by a player from fixed fields, never from raw instructions.
- *
- * The lists of decks and views are typed with this, but can also hold a
- * CustomMiracle. It joins this type, and its issue codes join
- * CustomCardIssueCode, once every screen of the client handles miracles.
- */
-export type CustomCard = CustomWeapon | CustomArmor | CustomGoods;
-export type AnyCustomCard = CustomCard | CustomMiracle;
+/** A card made by a player from fixed fields, never from raw instructions. */
+export type CustomCard =
+  | CustomWeapon
+  | CustomArmor
+  | CustomGoods
+  | CustomMiracle;
+/** The name from before miracles joined CustomCard. */
+export type AnyCustomCard = CustomCard;
 
 export type CustomCardIssueCode =
   | "CUSTOM_CARDS_NOT_ARRAY"
@@ -151,8 +150,9 @@ export type CustomCardIssueCode =
   | "CUSTOM_CURE"
   | "CUSTOM_NO_EFFECT"
   | "CUSTOM_IMAGE_ID"
+  | "CUSTOM_MP_COST"
+  | "CUSTOM_FORM"
   | CustomEffectIssueCode;
-export type CustomMiracleIssueCode = "CUSTOM_MP_COST" | "CUSTOM_FORM";
 
 /**
  * `index` is the position in `customCards`; the other indexes are those of an
@@ -172,7 +172,7 @@ export type CustomCardsCheck = {
   /** The cards without issues. */
   cards: CustomCard[];
   /** The category of every usable ID, also of cards that have other issues. */
-  categories: ReadonlyMap<string, AnyCustomCard["category"] | null>;
+  categories: ReadonlyMap<string, CustomCard["category"] | null>;
 };
 
 const BASE_KEYS = ["cardDefinitionId", "name", "category", "element"] as const;
@@ -210,10 +210,7 @@ function isRecovery(value: unknown): value is number {
   );
 }
 
-type Report = (
-  code: CustomCardIssueCode | CustomMiracleIssueCode,
-  problem: string
-) => void;
+type Report = (code: CustomCardIssueCode, problem: string) => void;
 
 function checkAttack(
   value: Record<string, unknown>,
@@ -324,8 +321,60 @@ function checkMiracle(
   return mpCostIsValid && attack ? { mpCost, form, ...attack } : null;
 }
 
+/** The kind of a finished card. */
+export function customCardKind(card: CustomCard): CustomCardKind {
+  if (card.category !== "MIRACLE") return card.category;
+  return card.form === "ATTACK" ? "ATTACK_MIRACLE" : "EFFECT_MIRACLE";
+}
+
+/** The elements that a card of this kind can have. */
+export function customCardElements(kind: CustomCardKind): readonly Element[] {
+  switch (kind) {
+    case "ATTACK_MIRACLE":
+      return CUSTOM_MIRACLE_ELEMENTS.ATTACK;
+    case "EFFECT_MIRACLE":
+      return CUSTOM_MIRACLE_ELEMENTS.EFFECT;
+    default:
+      return CUSTOM_CARD_ELEMENTS[kind];
+  }
+}
+
+/**
+ * The cards in the oldest schema version, from the minimum on, that can hold
+ * all of them. Version 3 requires `effects` and `imageId` on every card and
+ * version 2 has neither.
+ */
+export function versionedCustomCards(
+  cards: readonly CustomCard[],
+  minimumVersion: CustomCardsSchemaVersion = 2
+): { schemaVersion: CustomCardsSchemaVersion; customCards: CustomCard[] } {
+  const isPlain = (card: CustomCard): boolean =>
+    card.category !== "MIRACLE" &&
+    !card.effects?.length &&
+    (card.imageId ?? null) === null;
+  if (minimumVersion === 3 || !cards.every(isPlain)) {
+    return {
+      schemaVersion: 3,
+      customCards: cards.map((card) => ({
+        ...card,
+        effects: card.effects ?? [],
+        imageId: card.imageId ?? null
+      }))
+    };
+  }
+  return {
+    schemaVersion: 2,
+    customCards: cards.map((card) => {
+      const plain = { ...card } as Partial<CustomCard>;
+      delete plain.effects;
+      delete plain.imageId;
+      return plain as CustomCard;
+    })
+  };
+}
+
 function kindOf(
-  category: AnyCustomCard["category"],
+  category: CustomCard["category"],
   form: CustomMiracleForm | undefined
 ): CustomCardKind | null {
   if (category !== "MIRACLE") return category;
@@ -340,7 +389,7 @@ export function checkCustomCards(
 ): CustomCardsCheck {
   const issues: CustomCardIssue[] = [];
   const cards: CustomCard[] = [];
-  const categories = new Map<string, AnyCustomCard["category"] | null>();
+  const categories = new Map<string, CustomCard["category"] | null>();
   if (!Array.isArray(value)) {
     issues.push({
       code: "CUSTOM_CARDS_NOT_ARRAY",
@@ -360,7 +409,7 @@ export function checkCustomCards(
     const issueCountBefore = issues.length;
     const report: Report = (code, problem) => {
       issues.push({
-        code: code as CustomCardIssueCode,
+        code,
         message: `customCards[${index}]${problem}`,
         index
       });
@@ -436,10 +485,7 @@ export function checkCustomCards(
     if (hasUnknownKeys(entry, allowedKeys)) {
       report("CUSTOM_UNKNOWN_FIELDS", " has unknown fields");
     }
-    const elements: readonly Element[] =
-      category === "MIRACLE"
-        ? CUSTOM_MIRACLE_ELEMENTS[form!]
-        : CUSTOM_CARD_ELEMENTS[category];
+    const elements = customCardElements(kind);
     const element = oneOf(elements, ownValue(entry, "element"));
     if (element === undefined) {
       report("CUSTOM_ELEMENT", `.element must be ${elements.join(", ")}`);
@@ -524,7 +570,7 @@ function attackInstructions(
   ];
 }
 
-function customCardInstructions(card: AnyCustomCard): EffectInstruction[] {
+function customCardInstructions(card: CustomCard): EffectInstruction[] {
   switch (card.category) {
     case "WEAPON":
       return attackInstructions(card, card.additive);
@@ -548,7 +594,7 @@ function customCardInstructions(card: AnyCustomCard): EffectInstruction[] {
 }
 
 /** The definition the rules engine plays, like that of a standard card. */
-export function customCardDefinition(card: AnyCustomCard): CardDefinition {
+export function customCardDefinition(card: CustomCard): CardDefinition {
   return {
     cardDefinitionId: card.cardDefinitionId,
     category: card.category,
@@ -570,7 +616,7 @@ export function customCardDefinition(card: AnyCustomCard): CardDefinition {
  * of the standard catalog, so that it cannot disagree with what the card does.
  */
 export function customCardText(
-  card: AnyCustomCard
+  card: CustomCard
 ): { name: string; effect: string } {
   const parts = customCardInstructions(card).map((instruction) => {
     switch (instruction.kind) {
@@ -601,7 +647,7 @@ export function customCardText(
 /** A standard card, or one of the custom cards that belong to the match. */
 export function findCardDefinition(
   cardDefinitionId: string,
-  customCards: readonly AnyCustomCard[] = []
+  customCards: readonly CustomCard[] = []
 ): CardDefinition | undefined {
   const standard = CARD_DEFINITIONS_BY_ID.get(cardDefinitionId);
   if (standard) return standard;

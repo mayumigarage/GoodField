@@ -14,7 +14,8 @@ import {
   effectiveWeaponChoices,
   newCustomCardForm,
   renderCustomCardForm,
-  renderCustomCardPreview
+  renderCustomCardPreview,
+  renderKindFields
 } from "../packages/client/src/custom-card-editor.ts";
 import type { CustomCardForm } from "../packages/client/src/custom-card-editor.ts";
 import {
@@ -305,18 +306,19 @@ test("T-072 forms offer exactly the allowed fields and choices", () => {
   const render = (category: CustomCardCategory): string =>
     renderCustomCardForm(filledForm(category), true);
   assert.deepEqual(fields(render("WEAPON")), [
-    "name", "element", "attack", "additive", "hitRate", "calamity", "price",
-    "weight"
+    "name", "kind", "element", "attack", "additive", "hitRate", "calamity",
+    "price", "weight"
   ]);
   assert.deepEqual(fields(render("ARMOR")), [
-    "name", "element", "defense", "price", "weight"
+    "name", "kind", "element", "defense", "price", "weight"
   ]);
   assert.deepEqual(fields(render("GOODS")), [
-    "name", "hp", "mp", "cure", "price", "weight"
+    "name", "kind", "hp", "mp", "cure", "price", "weight"
   ]);
-  const values = [...render("WEAPON").matchAll(/<option value="(\w*)"/gu)].map(
-    ([, value]) => value
-  );
+  const values = [
+    ...renderKindFields(filledForm("WEAPON"))
+      .matchAll(/<option value="(\w*)"/gu)
+  ].map(([, value]) => value);
   assert.deepEqual(values, [
     ...CUSTOM_CARD_ELEMENTS.WEAPON,
     "100", "75", "50", "25",

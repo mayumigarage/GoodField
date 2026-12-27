@@ -6,14 +6,15 @@ import type { CardCategory } from "../../shared/src/card-types.ts";
 import {
   checkCustomCards,
   MAX_CUSTOM_CARD_NAME_LENGTH,
-  MAX_CUSTOM_CARDS
+  MAX_CUSTOM_CARDS,
+  versionedCustomCards
 } from "../../shared/src/custom-card.ts";
 import type {
   CustomCard,
-  CustomCardCategory
+  CustomCardKind
 } from "../../shared/src/custom-card.ts";
 import {
-  CUSTOM_DECK_PRESET_SCHEMA_VERSION,
+  customCardsOf,
   DECK_PRESET_SCHEMA_VERSION,
   deckPresetIssues,
   MAX_DECK_CARD_WEIGHT,
@@ -28,8 +29,10 @@ import {
 import {
   customCardForm,
   newCustomCardForm,
-  openCustomCardDialog
+  openCustomCardDialog,
+  openCustomCardExamples
 } from "./custom-card-editor.ts";
+import type { CustomCardForm } from "./custom-card-editor.ts";
 import {
   createCustomCardId,
   createUserDeckId,
@@ -113,12 +116,6 @@ function deckWeights(deck: DeckPreset): Map<string, number> {
   );
 }
 
-function deckCustomCards(deck: DeckPreset): readonly CustomCard[] {
-  return deck.schemaVersion === CUSTOM_DECK_PRESET_SCHEMA_VERSION
-    ? deck.customCards
-    : [];
-}
-
 /** By category and name, because the saved order is that of random IDs. */
 export function sortedCustomCards(draft: DeckDraft): CustomCard[] {
   const order = DECK_CATEGORIES.map(({ category }) => category);
@@ -163,7 +160,7 @@ export function newDeckDraft(
     description: source.description,
     weights,
     sourceWeights: weights,
-    customCards: deckCustomCards(source)
+    customCards: customCardsOf(source)
   };
 }
 
@@ -175,7 +172,7 @@ export function editDeckDraft(deck: DeckPreset): DeckDraft {
     description: deck.description,
     weights,
     sourceWeights: weights,
-    customCards: deckCustomCards(deck)
+    customCards: customCardsOf(deck)
   };
 }
 
@@ -236,6 +233,48 @@ export function deleteCustomCard(
   };
 }
 
+/** The name with the first number, from `first` on, that no card has yet. */
+function numberedCardName(
+  name: string,
+  card: CustomCard,
+  others: readonly CustomCard[],
+  first: number
+): string {
+  for (let number = first; ; number += 1) {
+    const suffix = number === 1 ? "" : String(number);
+    const base = [...name]
+      .slice(0, MAX_CUSTOM_CARD_NAME_LENGTH - suffix.length)
+      .join("");
+    const candidate = `${base}${suffix}`;
+    const nameIsTaken = checkCustomCards(
+      versionedCustomCards([...others, { ...card, name: candidate }], 3)
+        .customCards,
+      3
+    ).issues.some(({ code }) =>
+      code === "CUSTOM_NAME_DUPLICATED" || code === "CUSTOM_NAME_STANDARD"
+    );
+    if (!nameIsTaken) return candidate;
+  }
+}
+
+/** The form of a new card that starts as a copy of an example. */
+export function exampleCardForm(
+  draft: DeckDraft,
+  example: CustomCard,
+  cardDefinitionId: string
+): CustomCardForm {
+  const { customCards } = draft;
+  const card = { ...example, cardDefinitionId };
+  const form = customCardForm(card, 0);
+  return {
+    ...form,
+    name: customCards.length >= MAX_CUSTOM_CARDS
+      ? example.name
+      : numberedCardName(example.name, card, customCards, 1),
+    weight: newCustomCardForm(form.kind, cardDefinitionId).weight
+  };
+}
+
 /** Copies a custom card and its weight under the first free numbered name. */
 export function duplicateCustomCard(
   draft: DeckDraft,
@@ -246,22 +285,18 @@ export function duplicateCustomCard(
     (card) => card.cardDefinitionId === cardDefinitionId
   );
   if (!original || draft.customCards.length >= MAX_CUSTOM_CARDS) return draft;
-  for (let number = 2; ; number += 1) {
-    const base = [...original.name]
-      .slice(0, MAX_CUSTOM_CARD_NAME_LENGTH - String(number).length)
-      .join("");
-    const copy = {
-      ...original,
-      cardDefinitionId: newCardDefinitionId,
-      name: `${base}${number}`
-    };
-    const nameIsTaken = checkCustomCards([...draft.customCards, copy]).issues
-      .some(({ code }) =>
-        code === "CUSTOM_NAME_DUPLICATED" || code === "CUSTOM_NAME_STANDARD"
-      );
-    if (nameIsTaken) continue;
-    return putCustomCard(draft, copy, draft.weights.get(cardDefinitionId) ?? 0);
-  }
+  const copy = {
+    ...structuredClone(original),
+    cardDefinitionId: newCardDefinitionId
+  };
+  return putCustomCard(
+    draft,
+    {
+      ...copy,
+      name: numberedCardName(original.name, copy, draft.customCards, 2)
+    },
+    draft.weights.get(cardDefinitionId) ?? 0
+  );
 }
 
 export function applyCategoryAction(
@@ -302,9 +337,8 @@ export function deckFromDraft(draft: DeckDraft, presetId: string): DeckPreset {
   };
   return draft.customCards.length > 0
     ? {
-        schemaVersion: CUSTOM_DECK_PRESET_SCHEMA_VERSION,
         ...contents,
-        customCards: [...draft.customCards]
+        ...versionedCustomCards(draft.customCards)
       }
     : { schemaVersion: DECK_PRESET_SCHEMA_VERSION, ...contents };
 }
@@ -465,9 +499,9 @@ export function renderDeckList(saved: UserDecks): string {
                 <div>
                   <strong>${escapeHtml(deck.name)}</strong>
                   <small>${deck.cards.length}種類${
-                    deckCustomCards(deck).length === 0
+                    customCardsOf(deck).length === 0
                       ? ""
-                      : `・自作カード${deckCustomCards(deck).length}枚`
+                      : `・自作カード${customCardsOf(deck).length}枚`
                   }</small>
                   <p>${escapeHtml(deck.description)}</p>
                 </div>
@@ -502,13 +536,15 @@ export function renderDeckList(saved: UserDecks): string {
   `;
 }
 
-const CUSTOM_CARD_CATEGORIES: ReadonlyArray<{
-  category: CustomCardCategory;
+/** The kinds to start with; the kind can still be changed in the editor. */
+const CUSTOM_CARD_STARTS: ReadonlyArray<{
+  kind: CustomCardKind;
   label: string;
 }> = [
-  { category: "WEAPON", label: "武器" },
-  { category: "ARMOR", label: "防具" },
-  { category: "GOODS", label: "雑貨" }
+  { kind: "WEAPON", label: "武器" },
+  { kind: "ARMOR", label: "防具" },
+  { kind: "GOODS", label: "雑貨" },
+  { kind: "ATTACK_MIRACLE", label: "奇跡" }
 ];
 
 export function renderCustomCardRows(draft: DeckDraft): string {
@@ -601,11 +637,14 @@ export function renderDeckEditor(draft: DeckDraft): string {
             </h3>
             <div class="gf-deck-buttons" role="group"
               aria-label="自作カードを作る">
-              ${CUSTOM_CARD_CATEGORIES.map(({ category, label }) =>
-                `<button type="button" data-custom-add="${category}">${
+              ${CUSTOM_CARD_STARTS.map(({ kind, label }) =>
+                `<button type="button" data-custom-add="${kind}">${
                   label
                 }を作る</button>`
               ).join("")}
+              <button type="button" data-custom-add="EXAMPLE">
+                例から作る
+              </button>
             </div>
           </header>
           <p role="status" data-custom-status></p>
@@ -1012,20 +1051,18 @@ export function mountDeckManager(
         .querySelector<HTMLElement>('[data-custom-action="EDIT"]')
         ?.focus();
     };
+    const newCardId = (): string =>
+      createCustomCardId(
+        draft.customCards.map(({ cardDefinitionId }) => cardDefinitionId)
+      );
+    /** Opens the editor for an existing card, or for a new one when null. */
     const editCustomCard = (
-      category: CustomCardCategory,
-      card: CustomCard | null
+      card: CustomCard | null,
+      form: CustomCardForm
     ): void => {
       openCustomCardDialog(customDialog, {
         isNew: card === null,
-        form: card === null
-          ? newCustomCardForm(
-              category,
-              createCustomCardId(
-                draft.customCards.map(({ cardDefinitionId }) => cardDefinitionId)
-              )
-            )
-          : customCardForm(card, draft.weights.get(card.cardDefinitionId) ?? 0),
+        form,
         otherCards: draft.customCards.filter((other) => other !== card),
         onSubmit(edited, weight) {
           draft = putCustomCard(draft, edited, weight);
@@ -1045,11 +1082,12 @@ export function mountDeckManager(
       );
       if (!card) return;
       if (action === "EDIT") {
-        editCustomCard(card.category, card);
-      } else if (action === "DUPLICATE") {
-        const newId = createCustomCardId(
-          draft.customCards.map((other) => other.cardDefinitionId)
+        editCustomCard(
+          card,
+          customCardForm(card, draft.weights.get(cardDefinitionId) ?? 0)
         );
+      } else if (action === "DUPLICATE") {
+        const newId = newCardId();
         draft = duplicateCustomCard(draft, cardDefinitionId, newId);
         showCustomCard(newId, `「${card.name}」を複製しました。`);
       } else if (action === "DELETE") {
@@ -1071,9 +1109,19 @@ export function mountDeckManager(
     for (const button of customSection.querySelectorAll<HTMLButtonElement>(
       "[data-custom-add]"
     )) {
-      button.addEventListener("click", () =>
-        editCustomCard(button.dataset.customAdd as CustomCardCategory, null)
-      );
+      button.addEventListener("click", () => {
+        const start = button.dataset.customAdd;
+        if (start === "EXAMPLE") {
+          openCustomCardExamples(customDialog, (example) =>
+            editCustomCard(null, exampleCardForm(draft, example, newCardId()))
+          );
+          return;
+        }
+        editCustomCard(
+          null,
+          newCustomCardForm(start as CustomCardKind, newCardId())
+        );
+      });
     }
 
     nameInput.addEventListener("input", () => {

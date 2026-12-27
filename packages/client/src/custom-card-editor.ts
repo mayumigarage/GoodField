@@ -1,52 +1,86 @@
-import type { Calamity, Element } from "../../shared/src/card-types.ts";
+import type {
+  Calamity,
+  Element as CardElement
+} from "../../shared/src/card-types.ts";
 import {
   checkCustomCards,
   CUSTOM_CARD_CALAMITIES,
-  CUSTOM_CARD_ELEMENTS,
   CUSTOM_CARD_HIT_RATES,
+  CUSTOM_MIRACLE_MP_COST,
+  customCardElements,
+  customCardKind,
   customCardText,
   MAX_CUSTOM_CARD_NAME_LENGTH,
   MAX_CUSTOM_CARD_POWER,
   MAX_CUSTOM_EQUIPMENT_PRICE,
   MAX_CUSTOM_GOODS_PRICE,
   MAX_CUSTOM_RECOVERY,
-  MIN_CUSTOM_RECOVERY
+  MIN_CUSTOM_RECOVERY,
+  versionedCustomCards
 } from "../../shared/src/custom-card.ts";
 import type {
   CustomCard,
-  CustomCardCategory,
   CustomCardIssueCode,
+  CustomCardKind,
   CustomGoods
 } from "../../shared/src/custom-card.ts";
+import { customEffectText } from "../../shared/src/custom-effect.ts";
 import { MAX_DECK_CARD_WEIGHT } from "../../shared/src/deck-preset.ts";
 import {
   CALAMITY_LABELS,
+  customCardCost,
   ELEMENT_MARKS,
   renderCustomCardArt
 } from "./card-view.ts";
+import { CUSTOM_CARD_EXAMPLES } from "./custom-card-examples.ts";
+import { customCardStrength } from "./custom-card-strength.ts";
+import {
+  loadTrialEngine,
+  runCardTrial,
+  trialScenes
+} from "./custom-card-trial.ts";
+import {
+  applyEffectCommand,
+  effectControlId,
+  effectForms,
+  effectInput,
+  effectProblems,
+  renderEffectForms,
+  setEffectControl,
+  wholeNumber
+} from "./custom-effect-form.ts";
+import type {
+  EffectCommand,
+  EffectForm,
+  EffectPath,
+  EffectProblem
+} from "./custom-effect-form.ts";
 import { DECK_ISSUE_TEXT, escapeHtml } from "./deck-view.ts";
 
 const DEFAULT_WEIGHT = 5;
-const CATEGORY_LABELS: Readonly<Record<CustomCardCategory, string>> = {
+export const CUSTOM_KIND_LABELS: Readonly<Record<CustomCardKind, string>> = {
   WEAPON: "武器",
   ARMOR: "防具",
-  GOODS: "雑貨"
+  GOODS: "雑貨",
+  ATTACK_MIRACLE: "奇跡（攻撃型）",
+  EFFECT_MIRACLE: "奇跡（効果型）"
 };
+const CUSTOM_KINDS = Object.keys(CUSTOM_KIND_LABELS) as CustomCardKind[];
 const CURE_LABELS: Readonly<Record<CustomGoods["cure"], string>> = {
   NONE: "なし",
   MILD: "風邪・熱病・霧・閃光を払う",
   ALL: "すべての災いを払う"
 };
-/** What an element changes about a weapon beyond its matchups. */
-const WEAPON_ELEMENT_NOTES: Partial<Record<Element, string>> = {
+/** What an element changes about an attack beyond its matchups. */
+const ATTACK_ELEMENT_NOTES: Partial<Record<CardElement, string>> = {
   LIGHT: "（守備で防げない）",
   DARK: "（ダメージが通ると昇天）"
 };
 
-/** The inputs as typed. Fields of other categories keep their defaults. */
+/** The inputs as typed. Fields that the kind does not have are kept. */
 export type CustomCardForm = {
   cardDefinitionId: string;
-  category: CustomCardCategory;
+  kind: CustomCardKind;
   name: string;
   element: string;
   price: string;
@@ -59,17 +93,23 @@ export type CustomCardForm = {
   hp: string;
   mp: string;
   cure: string;
+  mpCost: string;
   weight: string;
+  effects: readonly EffectForm[];
+  /** Carried along until images can be chosen. */
+  imageId: NonNullable<CustomCard["imageId"]> | null;
 };
 
 export type CustomCardField = Exclude<
   keyof CustomCardForm,
-  "cardDefinitionId" | "category"
+  "cardDefinitionId" | "effects" | "imageId"
 >;
 
 export type CustomCardFormCheck = {
-  /** The first problem of each field; `effects` concerns several of them. */
+  /** The first problem of each field; `effects` is about the whole card. */
   problems: ReadonlyMap<CustomCardField | "effects", string>;
+  /** The problems of the assembled effects, by entry. */
+  effectProblems: ReadonlyMap<EffectPath, EffectProblem[]>;
   /** Null while there are problems. */
   result: { card: CustomCard; weight: number } | null;
   /** The card as far as its effect is settled, whatever its name is. */
@@ -79,6 +119,8 @@ export type CustomCardFormCheck = {
 const ISSUE_FIELDS: Partial<
   Record<CustomCardIssueCode, CustomCardField>
 > = {
+  CUSTOM_CATEGORY: "kind",
+  CUSTOM_FORM: "kind",
   CUSTOM_NAME: "name",
   CUSTOM_NAME_DUPLICATED: "name",
   CUSTOM_NAME_STANDARD: "name",
@@ -91,16 +133,17 @@ const ISSUE_FIELDS: Partial<
   CUSTOM_DEFENSE: "defense",
   CUSTOM_HP: "hp",
   CUSTOM_MP: "mp",
-  CUSTOM_CURE: "cure"
+  CUSTOM_CURE: "cure",
+  CUSTOM_MP_COST: "mpCost"
 };
 
 export function newCustomCardForm(
-  category: CustomCardCategory,
+  kind: CustomCardKind,
   cardDefinitionId: string
 ): CustomCardForm {
   return {
     cardDefinitionId,
-    category,
+    kind,
     name: "",
     element: "PHYSICAL",
     price: "5",
@@ -109,10 +152,13 @@ export function newCustomCardForm(
     hitRate: "100",
     calamity: "",
     defense: "5",
-    hp: category === "GOODS" ? "10" : "0",
+    hp: "10",
     mp: "0",
     cure: "NONE",
-    weight: String(DEFAULT_WEIGHT)
+    mpCost: "5",
+    weight: String(DEFAULT_WEIGHT),
+    effects: [],
+    imageId: null
   };
 }
 
@@ -120,38 +166,51 @@ export function customCardForm(
   card: CustomCard,
   weight: number
 ): CustomCardForm {
-  const form = {
-    ...newCustomCardForm(card.category, card.cardDefinitionId),
+  const form: CustomCardForm = {
+    ...newCustomCardForm(customCardKind(card), card.cardDefinitionId),
     name: card.name,
     element: card.element,
-    price: String(card.price),
-    weight: String(weight)
+    weight: String(weight),
+    effects: effectForms(card.effects),
+    imageId: card.imageId ?? null
   };
   switch (card.category) {
     case "WEAPON":
       return {
         ...form,
+        price: String(card.price),
         attack: String(card.attack),
         additive: card.additive,
         hitRate: String(card.hitRate),
         calamity: card.calamity ?? ""
       };
     case "ARMOR":
-      return { ...form, defense: String(card.defense) };
+      return {
+        ...form,
+        price: String(card.price),
+        defense: String(card.defense)
+      };
     case "GOODS":
       return {
         ...form,
+        price: String(card.price),
         hp: String(card.hp),
         mp: String(card.mp),
         cure: card.cure
       };
+    case "MIRACLE":
+      return {
+        ...form,
+        mpCost: String(card.mpCost),
+        ...(card.form === "ATTACK"
+          ? {
+              attack: String(card.attack),
+              hitRate: String(card.hitRate),
+              calamity: card.calamity ?? ""
+            }
+          : {})
+      };
   }
-}
-
-/** Null for text that is not a whole number, which no rule accepts. */
-function wholeNumber(text: string): number | null {
-  const value = text.trim();
-  return /^\d{1,4}$/u.test(value) ? Number(value) : null;
 }
 
 /**
@@ -159,40 +218,70 @@ function wholeNumber(text: string): number | null {
  * chosen before, so that it comes back when the weapon is no longer additive.
  */
 export function effectiveWeaponChoices(
-  { additive, hitRate, calamity }: CustomCardForm
+  { kind, additive, hitRate, calamity }: CustomCardForm
 ): { hitRate: string; calamity: string } {
-  return additive ? { hitRate: "100", calamity: "" } : { hitRate, calamity };
+  return additive && kind === "WEAPON"
+    ? { hitRate: "100", calamity: "" }
+    : { hitRate, calamity };
 }
 
-/** Unchecked values in the shape of a custom card. */
+/** Unchecked values in the shape of a custom card of schemaVersion 3. */
 function cardInput(form: CustomCardForm): Record<string, unknown> {
+  const { kind } = form;
+  const elements = customCardElements(kind);
   const base = {
     cardDefinitionId: form.cardDefinitionId,
     name: form.name.trim(),
-    category: form.category,
-    element: form.element,
-    price: wholeNumber(form.price)
+    // A kind with a single element has nothing to choose.
+    element: elements.length === 1 ? elements[0] : form.element,
+    effects: form.effects.map(effectInput),
+    imageId: form.imageId
   };
-  switch (form.category) {
-    case "WEAPON": {
-      const { hitRate, calamity } = effectiveWeaponChoices(form);
+  const attack = (): Record<string, unknown> => {
+    const { hitRate, calamity } = effectiveWeaponChoices(form);
+    return {
+      attack: wholeNumber(form.attack),
+      hitRate: wholeNumber(hitRate),
+      calamity: calamity === "" ? null : calamity
+    };
+  };
+  const price = wholeNumber(form.price);
+  const mpCost = wholeNumber(form.mpCost);
+  switch (kind) {
+    case "WEAPON":
       return {
         ...base,
-        attack: wholeNumber(form.attack),
-        additive: form.additive,
-        hitRate: wholeNumber(hitRate),
-        calamity: calamity === "" ? null : calamity
+        category: kind,
+        price,
+        ...attack(),
+        additive: form.additive
       };
-    }
     case "ARMOR":
-      return { ...base, defense: wholeNumber(form.defense) };
+      return {
+        ...base,
+        category: kind,
+        price,
+        defense: wholeNumber(form.defense)
+      };
     case "GOODS":
       return {
         ...base,
+        category: kind,
+        price,
         hp: wholeNumber(form.hp || "0"),
         mp: wholeNumber(form.mp || "0"),
         cure: form.cure
       };
+    case "ATTACK_MIRACLE":
+      return {
+        ...base,
+        category: "MIRACLE",
+        form: "ATTACK",
+        mpCost,
+        ...attack()
+      };
+    case "EFFECT_MIRACLE":
+      return { ...base, category: "MIRACLE", form: "EFFECT", mpCost };
   }
 }
 
@@ -202,9 +291,15 @@ export function checkCustomCardForm(
 ): CustomCardFormCheck {
   const input = cardInput(form);
   const problems = new Map<CustomCardField | "effects", string>();
-  const checked = checkCustomCards([...otherCards, input]);
-  for (const { code, index } of checked.issues) {
-    if (index !== undefined && index !== otherCards.length) continue;
+  const checked = checkCustomCards(
+    [...versionedCustomCards(otherCards, 3).customCards, input],
+    3
+  );
+  const issues = checked.issues.filter(({ index }) =>
+    index === undefined || index === otherCards.length
+  );
+  for (const { code, effectIndex } of issues) {
+    if (effectIndex !== undefined) continue;
     const field = ISSUE_FIELDS[code] ?? "effects";
     if (!problems.has(field)) problems.set(field, DECK_ISSUE_TEXT[code]);
   }
@@ -218,28 +313,59 @@ export function checkCustomCardForm(
   const card = checked.cards.find(
     ({ cardDefinitionId }) => cardDefinitionId === form.cardDefinitionId
   );
-  const nameless = checkCustomCards([{ ...input, name: "プレビュー" }]).cards[0];
+  const nameless = checkCustomCards(
+    [{ ...input, name: "プレビュー" }],
+    3
+  ).cards[0];
+  // A card without anything new stays as it was before effects existed.
+  const simplest = (complete: CustomCard): CustomCard =>
+    versionedCustomCards([complete]).customCards[0]!;
   return {
     problems,
-    result:
-      problems.size === 0 && card && weight !== null ? { card, weight } : null,
-    preview: nameless ? { ...nameless, name: form.name.trim() } : null
+    effectProblems: effectProblems(
+      issues as Parameters<typeof effectProblems>[0]
+    ),
+    result: issues.length === 0 && problems.size === 0 && card && weight !== null
+      ? { card: simplest(card), weight }
+      : null,
+    preview: nameless
+      ? { ...simplest(nameless), name: form.name.trim() }
+      : null
   };
 }
 
-export function renderCustomCardPreview(preview: CustomCard | null): string {
+/**
+ * The finished text and picture. While something has to be corrected, the
+ * last finished card stays in sight and is marked as outdated.
+ */
+export function renderCustomCardPreview(
+  preview: CustomCard | null,
+  last: CustomCard | null = null
+): string {
   if (!preview) {
-    return "<p>入力内容を直すと、カードの効果が表示されます。</p>";
+    const note = "赤い文字の所を直すと、カードの見本と説明文が";
+    return last
+      ? `<p>${note}新しくなります。下は直す前の見本です。</p>
+        <div class="gf-custom-stale">${renderCustomCardPreview(last)}</div>`
+      : `<p>${note}表示されます。</p>`;
   }
+  const basic = customCardText({ ...preview, effects: [] }).effect;
+  const strength = customCardStrength(preview);
   return `
     <article class="gf-custom-card">
       ${renderCustomCardArt(preview, "gf-custom-card__art")}
       <strong>${escapeHtml(preview.name || "（名前なし）")}</strong>
-      <span class="gf-custom-card__effect">${
-        escapeHtml(customCardText(preview).effect)
-      }</span>
-      <span class="gf-custom-card__price">¥${preview.price}</span>
+      <div class="gf-custom-card__effect">${
+        [basic, ...(preview.effects ?? []).map(customEffectText)]
+          .filter((line) => line !== "")
+          .map((line) => `<p>${escapeHtml(line)}</p>`)
+          .join("")
+      }</div>
+      <span class="gf-custom-card__price">${customCardCost(preview)}</span>
     </article>
+    <p class="gf-custom-strength" data-custom-strength>
+      強さの目安 <strong>${strength.label}</strong>（${strength.score}点）
+    </p>
   `;
 }
 
@@ -267,127 +393,228 @@ function renderField(
   `;
 }
 
+function numberField(
+  form: CustomCardForm,
+  field:
+    | "price" | "attack" | "defense" | "hp" | "mp" | "mpCost" | "weight",
+  label: string,
+  minimum: number,
+  maximum: number,
+  hint = `${minimum}～${maximum}`
+): string {
+  return renderField(field, label, (attributes) =>
+    `<input type="number" min="${minimum}" max="${maximum}" step="1"
+      inputmode="numeric" value="${escapeHtml(form[field])}" ${attributes}>`,
+    hint
+  );
+}
+
+function selectField(
+  form: CustomCardForm,
+  field: "kind" | "element" | "hitRate" | "calamity" | "cure",
+  label: string,
+  options: ReadonlyArray<readonly [string, string]>,
+  hint = ""
+): string {
+  return renderField(field, label, (attributes) =>
+    `<select ${attributes}>${options.map(([value, text]) =>
+      `<option value="${value}"${
+        value === form[field] ? " selected" : ""
+      }>${text}</option>`
+    ).join("")}</select>`,
+    hint
+  );
+}
+
+/** The inputs that depend on the kind of card. */
+export function renderKindFields(form: CustomCardForm): string {
+  const { kind } = form;
+  const attacks = kind === "WEAPON" || kind === "ATTACK_MIRACLE";
+  const elements = customCardElements(kind);
+  const elementOption = (element: CardElement): readonly [string, string] => [
+    element,
+    ELEMENT_MARKS[element] +
+      (attacks ? ATTACK_ELEMENT_NOTES[element] ?? "" : "")
+  ];
+  const chosenElement = form.element as CardElement;
+  const elementOptions = [
+    // Chosen for another kind: said to be unusable instead of dropped.
+    ...(elements.includes(chosenElement) || !(chosenElement in ELEMENT_MARKS)
+      ? []
+      : [[
+          chosenElement,
+          `${ELEMENT_MARKS[chosenElement]}（${CUSTOM_KIND_LABELS[kind]}では使えない）`
+        ] as const]),
+    ...elements.map(elementOption)
+  ];
+  const recovery = `0、または${MIN_CUSTOM_RECOVERY}～${MAX_CUSTOM_RECOVERY}`;
+  const additive = renderField("additive", "追加攻撃", (attributes) =>
+    `<input type="checkbox"${form.additive ? " checked" : ""}
+      ${attributes}>`,
+    "ほかの武器に加算できます。必ず命中し、災いは付けられません。"
+  );
+  const attackFields = (): string[] => [
+    numberField(form, "attack", "攻撃", 1, MAX_CUSTOM_CARD_POWER),
+    ...(kind === "WEAPON" ? [additive] : []),
+    selectField(
+      form,
+      "hitRate",
+      "命中率",
+      CUSTOM_CARD_HIT_RATES.toReversed().map((rate) =>
+        [String(rate), `${rate}%`] as const
+      ),
+      "100%未満なら、対象を選べず敵全員を攻撃します。"
+    ),
+    selectField(
+      form,
+      "calamity",
+      "災い",
+      [
+        ["", "なし"],
+        ...CUSTOM_CARD_CALAMITIES.map((calamity: Calamity) =>
+          [calamity, CALAMITY_LABELS[calamity]] as const
+        )
+      ],
+      "ダメージを与えた相手に付きます。"
+    )
+  ];
+  const performance = {
+    WEAPON: attackFields,
+    ATTACK_MIRACLE: attackFields,
+    ARMOR: () => [
+      numberField(form, "defense", "防御", 1, MAX_CUSTOM_CARD_POWER)
+    ],
+    GOODS: () => [
+      numberField(form, "hp", "HP回復", 0, MAX_CUSTOM_RECOVERY, recovery),
+      numberField(form, "mp", "MP回復", 0, MAX_CUSTOM_RECOVERY, recovery),
+      selectField(form, "cure", "災いの解除", Object.entries(CURE_LABELS))
+    ],
+    EFFECT_MIRACLE: () => [
+      "<p>効果型の奇跡は、「効果」で組み立てた内容だけが働きます。</p>"
+    ]
+  }[kind]();
+  const { min, max } = CUSTOM_MIRACLE_MP_COST;
+  return `
+    ${elements.length === 1
+      ? ""
+      : selectField(form, "element", "属性", elementOptions)}
+    ${performance.join("")}
+    ${kind === "ATTACK_MIRACLE" || kind === "EFFECT_MIRACLE"
+      ? numberField(
+          form,
+          "mpCost",
+          "消費MP",
+          min,
+          max,
+          `${min}～${max}。一度使うと覚え、MPを払って何度でも使えます。`
+        )
+      : numberField(
+          form,
+          "price",
+          "価格",
+          1,
+          kind === "GOODS" ? MAX_CUSTOM_GOODS_PRICE : MAX_CUSTOM_EQUIPMENT_PRICE
+        )}
+  `;
+}
+
+type SectionId = "basic" | "effects" | "art";
+const SECTIONS: ReadonlyArray<readonly [SectionId, string]> = [
+  ["basic", "基本"],
+  ["effects", "効果"],
+  ["art", "絵"]
+];
+
+function sceneOptions(kind: CustomCardKind): string {
+  return trialScenes(kind).map(({ id, label }) =>
+    `<option value="${id}">${label}</option>`
+  ).join("");
+}
+
 export function renderCustomCardForm(
   form: CustomCardForm,
   isNew: boolean
 ): string {
-  const { category } = form;
-  const number = (
-    field: "price" | "attack" | "defense" | "hp" | "mp" | "weight",
-    label: string,
-    minimum: number,
-    maximum: number,
-    hint = `${minimum}～${maximum}`
-  ): string =>
-    renderField(field, label, (attributes) =>
-      `<input type="number" min="${minimum}" max="${maximum}" step="1"
-        inputmode="numeric" value="${escapeHtml(form[field])}" ${attributes}>`,
-      hint
-    );
-  const select = (
-    field: "element" | "hitRate" | "calamity" | "cure",
-    label: string,
-    options: ReadonlyArray<readonly [string, string]>,
-    hint = ""
-  ): string =>
-    renderField(field, label, (attributes) =>
-      `<select ${attributes}>${options.map(([value, text]) =>
-        `<option value="${value}"${
-          value === form[field] ? " selected" : ""
-        }>${text}</option>`
-      ).join("")}</select>`,
-      hint
-    );
-  const recovery = `0、または${MIN_CUSTOM_RECOVERY}～${MAX_CUSTOM_RECOVERY}`;
-  const effects = {
-    WEAPON: () => [
-      number("attack", "攻撃", 1, MAX_CUSTOM_CARD_POWER),
-      renderField("additive", "追加攻撃", (attributes) =>
-        `<input type="checkbox"${form.additive ? " checked" : ""}
-          ${attributes}>`,
-        "ほかの武器に加算できます。必ず命中し、災いは付けられません。"
-      ),
-      select(
-        "hitRate",
-        "命中率",
-        CUSTOM_CARD_HIT_RATES.toReversed().map((rate) =>
-          [String(rate), `${rate}%`] as const
-        ),
-        "100%未満なら、対象を選べず敵全員を攻撃します。"
-      ),
-      select(
-        "calamity",
-        "災い",
-        [
-          ["", "なし"],
-          ...CUSTOM_CARD_CALAMITIES.map((calamity: Calamity) =>
-            [calamity, CALAMITY_LABELS[calamity]] as const
-          )
-        ],
-        "ダメージを与えた相手に付きます。"
-      )
-    ],
-    ARMOR: () => [number("defense", "防御", 1, MAX_CUSTOM_CARD_POWER)],
-    GOODS: () => [
-      number("hp", "HP回復", 0, MAX_CUSTOM_RECOVERY, recovery),
-      number("mp", "MP回復", 0, MAX_CUSTOM_RECOVERY, recovery),
-      select("cure", "災いの解除", Object.entries(CURE_LABELS))
-    ]
-  }[category]();
+  const panel = (section: SectionId, content: string): string => `
+    <div role="tabpanel" id="custom-panel-${section}"
+      aria-labelledby="custom-tab-${section}"
+      data-custom-panel="${section}"${section === "basic" ? "" : " hidden"}>
+      ${content}
+    </div>`;
   return `
     <form novalidate data-custom-form>
-      <h3 id="custom-dialog-title">自作の${CATEGORY_LABELS[category]}を${
+      <h3 id="custom-dialog-title">自作カードを${
         isNew ? "作る" : "編集"
       }</h3>
+      <div class="gf-custom-tabs" role="tablist" aria-label="編集する所">
+        ${SECTIONS.map(([section, label], index) =>
+          `<button type="button" role="tab" id="custom-tab-${section}"
+            aria-controls="custom-panel-${section}"
+            aria-selected="${String(index === 0)}"
+            tabindex="${index === 0 ? 0 : -1}"
+            data-custom-tab="${section}">${label}<span
+              data-custom-tab-mark></span></button>`
+        ).join("")}
+      </div>
       <div class="gf-custom-form">
-        <div class="gf-custom-fields">
-          ${renderField("name", "カード名", (attributes) =>
-            `<input type="text" value="${escapeHtml(form.name)}"
-              autocomplete="off" ${attributes}>`,
-            `${MAX_CUSTOM_CARD_NAME_LENGTH}文字まで`
-          )}
-          ${
-            // Goods have no other element to choose.
-            category === "GOODS"
-              ? ""
-              : select(
-                  "element",
-                  "属性",
-                  CUSTOM_CARD_ELEMENTS[category].map((element) =>
-                    [
-                      element,
-                      ELEMENT_MARKS[element] +
-                        (category === "WEAPON"
-                          ? WEAPON_ELEMENT_NOTES[element] ?? ""
-                          : "")
-                    ] as const
-                  )
+        <div class="gf-custom-panels" data-custom-panels>
+          ${panel("basic", `
+            <div class="gf-custom-fields">
+              ${renderField("name", "カード名", (attributes) =>
+                `<input type="text" value="${escapeHtml(form.name)}"
+                  autocomplete="off" ${attributes}>`,
+                `${MAX_CUSTOM_CARD_NAME_LENGTH}文字まで`
+              )}
+              ${selectField(
+                form,
+                "kind",
+                "種類",
+                CUSTOM_KINDS.map((kind) =>
+                  [kind, CUSTOM_KIND_LABELS[kind]] as const
                 )
-          }
-          ${effects.join("")}
-          ${number(
-            "price",
-            "価格",
-            1,
-            category === "GOODS"
-              ? MAX_CUSTOM_GOODS_PRICE
-              : MAX_CUSTOM_EQUIPMENT_PRICE
+              )}
+              <p class="gf-custom-note" role="status" data-custom-kind-note></p>
+              <div class="gf-custom-fields" data-custom-kind-fields>${
+                renderKindFields(form)
+              }</div>
+              ${numberField(
+                form,
+                "weight",
+                "重み",
+                0,
+                MAX_DECK_CARD_WEIGHT,
+                "大きいほど出やすくなります。0なら下書きで、試合に出ません。"
+              )}
+            </div>`)}
+          ${panel(
+            "effects",
+            `<div data-custom-effects>${
+              renderEffectForms(form.effects, form.kind)
+            }</div>`
           )}
-          ${number(
-            "weight",
-            "重み",
-            0,
-            MAX_DECK_CARD_WEIGHT,
-            "大きいほど出やすくなります。0なら下書きで、試合に出ません。"
-          )}
+          ${panel("art", `
+            <p>種類と属性に合わせた共通の絵が使われます。</p>
+            <div class="gf-custom-art" data-custom-art-panel></div>`)}
         </div>
         <div class="gf-custom-preview">
-          <h4>プレビュー</h4>
+          <h4>カードの見本</h4>
           <div aria-live="polite" data-custom-preview></div>
           <p class="gf-deck-error" role="status"
             data-custom-error="effects"></p>
+          <details data-custom-trial>
+            <summary>試す</summary>
+            <p>敵2人との固定の場面で1回使います。敵は応答しません。</p>
+            <div class="gf-custom-trial">
+              <select aria-label="試す場面" data-custom-trial-scene>${
+                sceneOptions(form.kind)
+              }</select>
+              <button type="button" data-custom-trial-run>1回使ってみる</button>
+            </div>
+            <div role="status" data-custom-trial-result></div>
+          </details>
         </div>
       </div>
+      <p class="gf-custom-note" role="alert" data-custom-close-note></p>
       <div class="gf-deck-buttons">
         <button type="button" data-custom-cancel>キャンセル</button>
         <button type="submit" class="gf-deck-save">${
@@ -396,6 +623,27 @@ export function renderCustomCardForm(
       </div>
     </form>
   `;
+}
+
+/** What has to be corrected because the kind was changed. */
+export function kindChangeNote(
+  form: CustomCardForm,
+  check: Pick<CustomCardFormCheck, "problems" | "effectProblems">
+): string {
+  const effects = [...new Set(
+    [...check.effectProblems.keys()].map((path) =>
+      Number(path.split(".")[0]) + 1
+    )
+  )].map((number) => `「効果」の効果${number}`);
+  const places = [
+    ...(check.problems.has("element") ? ["「基本」の属性"] : []),
+    ...(check.problems.has("price") ? ["「基本」の価格"] : []),
+    ...effects
+  ];
+  return places.length === 0
+    ? ""
+    : `${CUSTOM_KIND_LABELS[form.kind]}に変えたため、直す所があります：` +
+        `${places.join("、")}。入力した内容は消えていません。`;
 }
 
 export type CustomCardDialogOptions = {
@@ -412,87 +660,353 @@ export function openCustomCardDialog(
 ): void {
   let form = initial;
   let submitted = false;
+  let kindChanged = false;
+  let closeWarned = false;
   let shownPreview = "";
+  let lastPreview: CustomCard | null = null;
+  let trialNumber = 0;
+  /** What the shown trial result belongs to. */
+  let triedCard = "";
   const touched = new Set<string>();
   dialog.innerHTML = renderCustomCardForm(form, isNew);
-  const controls = [
-    ...dialog.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
-      "[data-custom-field]"
-    )
-  ];
+  const find = <T extends HTMLElement>(selector: string): T => {
+    const element = dialog.querySelector<T>(selector);
+    if (!element) throw new Error(`Card editor is missing ${selector}`);
+    return element;
+  };
+  // Every listener is on this element, which the next dialog replaces.
+  const root = find<HTMLFormElement>("[data-custom-form]");
   const control = (
-    field: CustomCardField
-  ): HTMLInputElement | HTMLSelectElement | undefined =>
-    controls.find((element) => element.dataset.customField === field);
+    field: string
+  ): HTMLInputElement | HTMLSelectElement | null =>
+    dialog.querySelector(`[data-custom-field="${field}"]`);
+  const setText = (element: Element, text: string): void => {
+    if (element.textContent !== text) element.textContent = text;
+  };
+  const setInvalid = (element: Element | null, invalid: boolean): void => {
+    if (invalid) element?.setAttribute("aria-invalid", "true");
+    else element?.removeAttribute("aria-invalid");
+  };
 
+  const showSection = (section: SectionId): void => {
+    for (const [id] of SECTIONS) {
+      const tab = find(`[data-custom-tab="${id}"]`);
+      tab.setAttribute("aria-selected", String(id === section));
+      tab.tabIndex = id === section ? 0 : -1;
+      find(`[data-custom-panel="${id}"]`).hidden = id !== section;
+    }
+    find("[data-custom-panels]").scrollTop = 0;
+  };
+
+  /**
+   * Changes only texts and marks, never the inputs, so that typing keeps its
+   * focus and text that is still being converted is not lost.
+   */
   const refresh = (): void => {
-    const { problems, preview } = checkCustomCardForm(form, otherCards);
+    const check = checkCustomCardForm(form, otherCards);
+    const { problems, preview } = check;
+    const isShown = (field: string): boolean =>
+      submitted || kindChanged || touched.has(field) || field === "effects";
     for (const error of dialog.querySelectorAll<HTMLElement>(
       "[data-custom-error]"
     )) {
       const field = error.dataset.customError ?? "";
       // An untouched new form is not wrong yet.
-      const shown = submitted || touched.has(field) || field === "effects";
-      const text = shown
+      const text = isShown(field)
         ? problems.get(field as CustomCardField | "effects") ?? ""
         : "";
-      if (error.textContent !== text) error.textContent = text;
-      const element = control(field as CustomCardField);
-      if (text === "") element?.removeAttribute("aria-invalid");
-      else element?.setAttribute("aria-invalid", "true");
+      setText(error, text);
+      setInvalid(control(field), text !== "");
     }
+    for (const error of dialog.querySelectorAll<HTMLElement>(
+      "[data-effect-error]"
+    )) {
+      const path = error.dataset.effectError ?? "";
+      const found = check.effectProblems.get(path) ?? [];
+      setText(error, [...new Set(found.map(({ text }) => text))].join(" "));
+      for (const element of dialog.querySelectorAll<HTMLElement>(
+        `[data-effect-path="${path}"][data-effect-control]`
+      )) {
+        setInvalid(element, found.some(({ control: name }) =>
+          name === element.dataset.effectControl
+        ));
+      }
+    }
+    const marks: Readonly<Record<SectionId, boolean>> = {
+      basic: [...problems.keys()].some((field) =>
+        field !== "effects" && isShown(field)
+      ),
+      effects: check.effectProblems.size > 0,
+      art: false
+    };
+    for (const [id] of SECTIONS) {
+      setText(
+        find(`[data-custom-tab="${id}"] [data-custom-tab-mark]`),
+        marks[id] ? "（直す所あり）" : ""
+      );
+    }
+    setText(
+      find("[data-custom-kind-note]"),
+      kindChanged ? kindChangeNote(form, check) : ""
+    );
     const choices = effectiveWeaponChoices(form);
     for (const field of ["hitRate", "calamity"] as const) {
       const element = control(field);
       if (!element) continue;
-      element.disabled = form.additive;
+      element.disabled = form.additive && form.kind === "WEAPON";
       element.value = choices[field];
     }
-    const previewHtml = renderCustomCardPreview(preview);
+    const previewHtml = renderCustomCardPreview(preview, lastPreview);
+    lastPreview = preview ?? lastPreview;
     if (previewHtml !== shownPreview) {
       shownPreview = previewHtml;
-      const area = dialog.querySelector("[data-custom-preview]");
-      if (area) area.innerHTML = previewHtml;
+      find("[data-custom-preview]").innerHTML = previewHtml;
+      find("[data-custom-art-panel]").innerHTML = preview
+        ? renderCustomCardArt(preview, "gf-custom-art__image")
+        : "";
+    }
+    find<HTMLButtonElement>("[data-custom-trial-run]").disabled =
+      preview === null;
+    if (triedCard !== "" && triedCard !== JSON.stringify(preview)) {
+      triedCard = "";
+      find("[data-custom-trial-result]").replaceChildren();
+    }
+    closeWarned = false;
+    setText(find("[data-custom-close-note]"), "");
+  };
+
+  /** Rebuilds the effects, whose inputs depend on what is chosen. */
+  const renderEffects = (focusSelector?: string): void => {
+    find("[data-custom-effects]").innerHTML =
+      renderEffectForms(form.effects, form.kind);
+    refresh();
+    if (focusSelector !== undefined) {
+      dialog.querySelector<HTMLElement>(focusSelector)?.focus();
     }
   };
 
-  for (const element of controls) {
-    element.addEventListener("input", () => {
-      const field = element.dataset.customField as CustomCardField;
-      touched.add(field);
+  const inputValue = (
+    element: HTMLInputElement | HTMLSelectElement
+  ): string =>
+    // A number input reports text it cannot parse as an empty value.
+    element.validity.badInput ? "?" : element.value;
+
+  const changeKind = (kind: CustomCardKind): void => {
+    form = { ...form, kind };
+    kindChanged = true;
+    find("[data-custom-kind-fields]").innerHTML = renderKindFields(form);
+    find("[data-custom-trial-scene]").innerHTML = sceneOptions(kind);
+    renderEffects();
+  };
+
+  root.addEventListener("input", (event) => {
+    const element = event.target;
+    if (
+      !(element instanceof HTMLInputElement) &&
+      !(element instanceof HTMLSelectElement)
+    ) return;
+    const { customField, effectPath, effectControl } = element.dataset;
+    if (effectPath !== undefined && effectControl !== undefined) {
       form = {
         ...form,
-        [field]:
-          element instanceof HTMLInputElement && element.type === "checkbox"
-            ? element.checked
-            // A number input reports text it cannot parse as an empty value.
-            : element.validity.badInput ? "?" : element.value
+        effects: setEffectControl(
+          form.effects,
+          effectPath,
+          effectControl,
+          inputValue(element)
+        )
       };
-      refresh();
-    });
-  }
-  dialog.querySelector("[data-custom-cancel]")?.addEventListener(
-    "click",
-    () => dialog.close()
-  );
-  dialog.querySelector("[data-custom-form]")?.addEventListener(
-    "submit",
-    (event) => {
-      event.preventDefault();
-      const { problems, result } = checkCustomCardForm(form, otherCards);
-      if (result) {
-        dialog.close();
-        onSubmit(result.card, result.weight);
+      if (element instanceof HTMLSelectElement) renderEffects(`#${element.id}`);
+      else refresh();
+      return;
+    }
+    if (customField === undefined) return;
+    touched.add(customField);
+    if (customField === "kind") {
+      changeKind(element.value as CustomCardKind);
+      return;
+    }
+    form = {
+      ...form,
+      [customField]:
+        element instanceof HTMLInputElement && element.type === "checkbox"
+          ? element.checked
+          : inputValue(element)
+    };
+    refresh();
+  });
+
+  const runEffectCommand = (button: HTMLButtonElement): void => {
+    const command = button.dataset.effectCommand as EffectCommand;
+    const changed = applyEffectCommand(
+      form.effects,
+      command,
+      button.dataset.effectPath ?? "",
+      form.kind
+    );
+    form = { ...form, effects: changed.effects };
+    const { path } = changed;
+    const moved = command === "UP" || command === "DOWN";
+    renderEffects(
+      path === null
+        ? '[data-effect-command="ADD_EFFECT"]'
+        : moved
+          // The button itself is disabled at the end of the list.
+          ? `[data-effect-path="${path}"][data-effect-command="${command}"]` +
+            `:enabled, [data-effect-path="${path}"]` +
+            `:is([data-effect-command="UP"], [data-effect-command="DOWN"]):enabled`
+          : command === "REMOVE"
+            ? `[data-effect="${path}"] legend`
+            : `#${effectControlId(path, command === "ADD_EFFECT" ? "when" : "kind")}`
+    );
+  };
+
+  const runTrial = async (): Promise<void> => {
+    const { preview } = checkCustomCardForm(form, otherCards);
+    if (!preview) return;
+    const key = JSON.stringify(preview);
+    const sceneId = find<HTMLSelectElement>("[data-custom-trial-scene]").value;
+    triedCard = key;
+    trialNumber += 1;
+    const attempt = trialNumber;
+    const area = find("[data-custom-trial-result]");
+    const show = (heading: string, lines: readonly string[]): void => {
+      // A newer trial, a changed card or another dialog replaced this one.
+      if (attempt !== trialNumber || triedCard !== key || !area.isConnected) {
         return;
       }
-      submitted = true;
-      refresh();
-      const first = controls.find((element) =>
-        problems.has(element.dataset.customField as CustomCardField)
-      );
-      (first ?? control("hp"))?.focus();
+      const title = dialog.ownerDocument.createElement("p");
+      title.textContent = heading;
+      const list = dialog.ownerDocument.createElement("ol");
+      list.replaceChildren(...lines.map((line) => {
+        const item = dialog.ownerDocument.createElement("li");
+        item.textContent = line;
+        return item;
+      }));
+      area.replaceChildren(title, ...(lines.length === 0 ? [] : [list]));
+    };
+    show("試しています…", []);
+    try {
+      const engine = await loadTrialEngine();
+      const result = runCardTrial(engine, preview, sceneId, attempt);
+      if (result.ok) show(`${attempt}回目の結果`, result.lines);
+      else show(result.message, []);
+    } catch {
+      show("今は試せません。カードはこのまま保存できます。", []);
     }
-  );
+  };
+
+  /** Closes at once when nothing was changed, and otherwise asks first. */
+  const mayClose = (): boolean => {
+    if (closeWarned || form === initial) return true;
+    closeWarned = true;
+    setText(
+      find("[data-custom-close-note]"),
+      "変更した内容が残っています。捨ててよければ、もう一度閉じてください。"
+    );
+    return false;
+  };
+  dialog.oncancel = (event) => {
+    if (event.target === dialog && !mayClose()) event.preventDefault();
+  };
+
+  root.addEventListener("click", (event) => {
+    const button = (event.target as Element).closest("button");
+    if (!button) return;
+    const { customTab, effectCommand } = button.dataset;
+    if (customTab !== undefined) showSection(customTab as SectionId);
+    else if (effectCommand !== undefined) runEffectCommand(button);
+    else if ("customTrialRun" in button.dataset) void runTrial();
+    else if ("customCancel" in button.dataset && mayClose()) dialog.close();
+  });
+  root.addEventListener("keydown", (event) => {
+    const tab = (event.target as HTMLElement).dataset.customTab;
+    if (tab === undefined) return;
+    const index = SECTIONS.findIndex(([id]) => id === tab);
+    const last = SECTIONS.length - 1;
+    const next = {
+      ArrowRight: index === last ? 0 : index + 1,
+      ArrowLeft: index === 0 ? last : index - 1,
+      Home: 0,
+      End: last
+    }[event.key];
+    const section = next === undefined ? undefined : SECTIONS[next]?.[0];
+    if (section === undefined) return;
+    event.preventDefault();
+    showSection(section);
+    find(`[data-custom-tab="${section}"]`).focus();
+  });
+  root.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const check = checkCustomCardForm(form, otherCards);
+    if (check.result) {
+      dialog.close();
+      onSubmit(check.result.card, check.result.weight);
+      return;
+    }
+    submitted = true;
+    refresh();
+    const [field] = [...check.problems.keys()].filter((key) =>
+      key !== "effects"
+    );
+    if (field !== undefined) {
+      showSection("basic");
+      control(field)?.focus();
+      return;
+    }
+    showSection("effects");
+    dialog.querySelector<HTMLElement>(
+      '[data-custom-effects] [aria-invalid="true"], ' +
+        '[data-effect-command="ADD_EFFECT"]'
+    )?.focus();
+  });
   refresh();
   dialog.showModal();
+}
+
+export function renderCustomCardExamples(): string {
+  return `
+    <div data-custom-examples>
+      <h3 id="custom-dialog-title">例から作る</h3>
+      <p>選ぶと編集画面が開き、そこから自由に変えられます。</p>
+      <ul class="gf-custom-examples">
+        ${CUSTOM_CARD_EXAMPLES.map(({ note, card }, index) => `
+          <li>
+            <button type="button" data-custom-example="${index}">
+              ${renderCustomCardArt(card, "gf-custom-examples__art")}
+              <span>
+                <strong>${escapeHtml(card.name)}</strong>
+                ${CUSTOM_KIND_LABELS[customCardKind(card)]}・${escapeHtml(note)}
+                <small>${escapeHtml(customCardText(card).effect)}</small>
+              </span>
+            </button>
+          </li>`).join("")}
+      </ul>
+      <div class="gf-deck-buttons">
+        <button type="button" data-custom-cancel>キャンセル</button>
+      </div>
+    </div>
+  `;
+}
+
+/** Lets the player pick an example, which is then edited as a new card. */
+export function openCustomCardExamples(
+  dialog: HTMLDialogElement,
+  onChoose: (card: CustomCard) => void
+): void {
+  dialog.innerHTML = renderCustomCardExamples();
+  dialog.oncancel = null;
+  dialog.querySelector("[data-custom-examples]")?.addEventListener(
+    "click",
+    (event) => {
+      const button = (event.target as Element).closest("button");
+      if (!button) return;
+      dialog.close();
+      const example =
+        CUSTOM_CARD_EXAMPLES[Number(button.dataset.customExample ?? "-1")];
+      if (example) onChoose(example.card);
+    }
+  );
+  dialog.showModal();
+  dialog.scrollTop = 0;
 }

@@ -7,12 +7,13 @@ import type {
   CardTextCatalog,
   Element
 } from "../../shared/src/card-types.ts";
-import { customCardText } from "../../shared/src/custom-card.ts";
-import { customEffectText } from "../../shared/src/custom-effect.ts";
-import type {
-  CustomCard,
-  CustomCardCategory
+import {
+  customCardElements,
+  customCardKind,
+  customCardText
 } from "../../shared/src/custom-card.ts";
+import type { CustomCard } from "../../shared/src/custom-card.ts";
+import { customEffectText } from "../../shared/src/custom-effect.ts";
 
 /**
  * Card texts and pictures for standard cards and for the custom cards of one
@@ -79,15 +80,20 @@ export const ELEMENT_MARKS: Readonly<Record<Element, string>> = {
   DARK: "闇"
 };
 
+/** What a custom card costs: a price, or MP every time for a miracle. */
+export function customCardCost(card: CustomCard): string {
+  return card.category === "MIRACLE" ? `MP${card.mpCost}` : `¥${card.price}`;
+}
+
 /** One line with everything a player needs to judge a custom card. */
 export function customCardSummary(card: CustomCard): string {
   return [
-    // As in the standard catalog, goods have no element worth mentioning.
-    ...(card.category === "GOODS"
+    // An element that could not be another one is not worth mentioning.
+    ...(customCardElements(customCardKind(card)).length === 1
       ? []
       : [`${ELEMENT_MARKS[card.element]}属性`]),
     customCardText(card).effect,
-    `¥${card.price}`
+    customCardCost(card)
   ].join("・");
 }
 
@@ -101,10 +107,12 @@ const ART_COLORS: Readonly<Record<Element, string>> = {
   DARK: "#66458f"
 };
 
-const ART_SHAPES: Readonly<Record<CustomCardCategory, string>> = {
+const ART_SHAPES: Readonly<Record<CustomCard["category"], string>> = {
   WEAPON: "M54 13 62 25V58H74V66H59V84H49V66H34V58H46V25Z",
   ARMOR: "M52 23 80 31V52C80 68 66 80 52 87 38 80 24 68 24 52V31Z",
-  GOODS: "M44 24H60V41L77 74Q81 86 69 86H35Q23 86 27 74L44 41Z"
+  GOODS: "M44 24H60V41L77 74Q81 86 69 86H35Q23 86 27 74L44 41Z",
+  MIRACLE:
+    "M52 18 60 43 85 52 60 61 52 86 44 61 19 52 44 43Z"
 };
 
 /**

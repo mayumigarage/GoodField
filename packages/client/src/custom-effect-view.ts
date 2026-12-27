@@ -129,7 +129,15 @@ export function outcomePlayerId(event: DomainEvent): string | null {
     : null;
 }
 
-function outcomeText(event: DomainEvent, view: GameViewState): string {
+/** What a sentence about an outcome needs to know of a match. */
+export type OutcomeNames = {
+  players: ReadonlyArray<
+    Pick<GameViewState["players"][number], "playerId" | "displayName">
+  >;
+  customCards?: readonly CustomCard[] | undefined;
+};
+
+function outcomeText(event: DomainEvent, view: OutcomeNames): string {
   const cardName = (cardDefinitionId: string): string =>
     `「${cardText(cardDefinitionId, view.customCards).name}」`;
   const playerName = (playerId: string): string =>
@@ -162,7 +170,7 @@ function outcomeText(event: DomainEvent, view: GameViewState): string {
 /** One line per player with everything that changed at once. */
 export function outcomeLines(
   outcomes: readonly DomainEvent[],
-  view: GameViewState
+  view: OutcomeNames
 ): { playerId: string; text: string }[] {
   const texts = new Map<string, string[]>();
   for (const event of outcomes) {

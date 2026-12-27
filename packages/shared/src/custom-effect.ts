@@ -781,7 +781,8 @@ export function checkCustomEffects(
   return { issues, effects: issues.length === 0 ? effects : null };
 }
 
-const WHEN_TEXTS: Readonly<Record<CustomEffectWhen, string>> = {
+/** The words of the generated text, also for the choices of an editor. */
+export const CUSTOM_EFFECT_WHEN_TEXTS: Readonly<Record<CustomEffectWhen, string>> = {
   USED: "使ったとき",
   DAMAGE_DEALT: "ダメージを与えたとき",
   ATTACK_FINISHED: "攻撃が終わったとき",
@@ -789,7 +790,7 @@ const WHEN_TEXTS: Readonly<Record<CustomEffectWhen, string>> = {
   FULLY_BLOCKED: "防御に使いダメージが0だったとき",
   DAMAGE_TAKEN: "防御に使いダメージを受けたとき"
 };
-const TARGET_TEXTS: Readonly<Record<CustomEffectTarget, string>> = {
+export const CUSTOM_EFFECT_TARGET_TEXTS: Readonly<Record<CustomEffectTarget, string>> = {
   SELF: "自分",
   OPPONENT: "相手",
   ALL_ENEMIES: "敵全員",
@@ -902,10 +903,10 @@ export function customEffectText(effect: CustomEffect): string {
     actionText(
       action,
       // One person is drawn for the whole effect, not one for every action.
-      isRandom && index > 0 ? "その人" : TARGET_TEXTS[target],
+      isRandom && index > 0 ? "その人" : CUSTOM_EFFECT_TARGET_TEXTS[target],
       when,
       target
     )
   );
-  return `${WHEN_TEXTS[when]}、${premise === "" ? "" : `${premise}、`}${actions.join("、")}`;
+  return `${CUSTOM_EFFECT_WHEN_TEXTS[when]}、${premise === "" ? "" : `${premise}、`}${actions.join("、")}`;
 }

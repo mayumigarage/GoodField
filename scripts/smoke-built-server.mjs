@@ -72,6 +72,17 @@ try {
   ) {
     throw new Error("Built browser application was not served");
   }
+  // The deck editor runs the rules engine; other server modules stay private.
+  for (const [module, status] of [
+    ["engine", 200],
+    ["custom-effects", 200],
+    ["runtime-server", 404]
+  ]) {
+    const served = await fetch(`${address}/assets/server/src/${module}.js`);
+    if (served.status !== status) {
+      throw new Error(`Module ${module} returned HTTP ${served.status}`);
+    }
+  }
 
   const creation = await fetch(`${address}/api/matches`, {
     method: "POST",

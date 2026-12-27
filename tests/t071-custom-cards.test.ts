@@ -1092,7 +1092,9 @@ test("T-071 saved matches keep their custom cards", (context) => {
   persistence.saveMatchCreated(created.state, created.events);
   const next = advanceCpuControllers(created.state, NOW, 5);
   const deck = structuredClone(created.state.deck) as CustomCardsDeckPreset;
-  deck.customCards[0]!.price += 1;
+  const changed = deck.customCards[0]!;
+  assert.ok(changed.category !== "MIRACLE");
+  changed.price += 1;
   assert.throws(
     () => persistence.saveTransition({ ...next.state, deck }, next.commands, next.events),
     /deck cannot change/u
