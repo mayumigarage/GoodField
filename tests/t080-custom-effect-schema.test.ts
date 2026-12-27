@@ -8,8 +8,10 @@ import {
   customCardText
 } from "../packages/shared/src/custom-card.ts";
 import type {
+  AnyCustomCard,
   CustomCard,
-  CustomCardCategory
+  CustomCardKind,
+  CustomMiracle
 } from "../packages/shared/src/custom-card.ts";
 import {
   checkCustomEffects,
@@ -60,7 +62,7 @@ function effect(overrides: Partial<CustomEffect> = {}): CustomEffect {
   };
 }
 
-function categoryOf(when: CustomEffectWhen): CustomCardCategory {
+function categoryOf(when: CustomEffectWhen): CustomCardKind {
   return when === "USED"
     ? "GOODS"
     : when === "DAMAGE_DEALT" || when === "ATTACK_FINISHED"
@@ -71,7 +73,7 @@ function categoryOf(when: CustomEffectWhen): CustomCardCategory {
 /** The issue codes of one untrusted effect on the card its moment needs. */
 function codes(
   value: unknown,
-  category: CustomCardCategory = "GOODS"
+  category: CustomCardKind = "GOODS"
 ): string[] {
   return checkCustomEffects([value], category).issues.map(({ code }) => code);
 }
@@ -93,7 +95,7 @@ const conditionCodes = (
 const actionCodes = (
   action: unknown,
   overrides: Record<string, unknown> = {},
-  category: CustomCardCategory = "GOODS"
+  category: CustomCardKind = "GOODS"
 ): string[] =>
   codes({ ...effect(), actions: [action], ...overrides }, category);
 
@@ -109,7 +111,9 @@ test("T-080 every moment and target is accepted where it applies", () => {
         accepts(value);
       }
     }
-    for (const category of ["WEAPON", "ARMOR", "GOODS"] as const) {
+    for (const category of [
+      "WEAPON", "ARMOR", "GOODS", "ATTACK_MIRACLE", "EFFECT_MIRACLE"
+    ] as const) {
       const allowed = (
         CUSTOM_EFFECT_WHENS_BY_CATEGORY[category] as readonly string[]
       ).includes(when);
@@ -670,4 +674,142 @@ test("T-080 effect texts say what the effect does", () => {
     `攻9 / 命中75% / ${texts[0]![1]} / ${texts[3]![1]}`
   );
   assert.equal(customCardText(goods).effect, "使ったとき、自分のHP+10");
+});
+
+const attackMiracle: CustomMiracle = {
+  cardDefinitionId: "custom-storm",
+  name: "自作の嵐",
+  category: "MIRACLE",
+  element: "WATER",
+  mpCost: 6,
+  form: "ATTACK",
+  attack: 9,
+  hitRate: 75,
+  calamity: "FOG",
+  effects: [],
+  imageId: null
+};
+const effectMiracle: CustomMiracle = {
+  cardDefinitionId: "custom-prayer",
+  name: "自作の祈り",
+  category: "MIRACLE",
+  element: "PHYSICAL",
+  mpCost: 2,
+  form: "EFFECT",
+  effects: [effect()],
+  imageId: null
+};
+
+test("T-080 miracles are checked field by field", () => {
+  const codesOf = (card: unknown, schemaVersion: 2 | 3 = 3): string[] =>
+    checkCustomCards([card], schemaVersion).issues.map(({ code }) => code);
+  const accepted: AnyCustomCard[] = [
+    attackMiracle,
+    effectMiracle,
+    { ...effectMiracle, mpCost: 30, effects: [effect(), effect(), effect()] },
+    {
+      ...attackMiracle,
+      effects: [
+        effect({ when: "DAMAGE_DEALT", target: "OPPONENT" }),
+        effect({ when: "ATTACK_FINISHED" })
+      ]
+    },
+    ...(
+      ["PHYSICAL", "FIRE", "WATER", "WOOD", "EARTH", "LIGHT", "DARK"] as const
+    ).map((element) => ({ ...attackMiracle, element })),
+    { ...attackMiracle, attack: 1, hitRate: 100, calamity: null },
+    { ...attackMiracle, attack: 30, hitRate: 25 }
+  ];
+  for (const card of accepted) {
+    const checked = checkCustomCards([card], 3);
+    assert.deepEqual(checked.issues, []);
+    assert.deepEqual(checked.cards, [card]);
+  }
+  const refused: [unknown, string[]][] = [
+    ...[1, 31, 2.5, "5", null, undefined].flatMap(
+      (mpCost): [unknown, string[]][] => [
+        [{ ...attackMiracle, mpCost }, ["CUSTOM_MP_COST"]],
+        [{ ...effectMiracle, mpCost }, ["CUSTOM_MP_COST"]]
+      ]
+    ),
+    ...["DEFENSE", null, undefined].map((form): [unknown, string[]] => [
+      { ...attackMiracle, form }, ["CUSTOM_FORM"]
+    ]),
+    [{ ...attackMiracle, attack: 0 }, ["CUSTOM_ATTACK"]],
+    [{ ...attackMiracle, attack: 31 }, ["CUSTOM_ATTACK"]],
+    [{ ...attackMiracle, hitRate: 60 }, ["CUSTOM_HIT_RATE"]],
+    [{ ...attackMiracle, calamity: "RAIN" }, ["CUSTOM_CALAMITY"]],
+    [{ ...attackMiracle, price: 5 }, ["CUSTOM_UNKNOWN_FIELDS"]],
+    [{ ...attackMiracle, additive: false }, ["CUSTOM_UNKNOWN_FIELDS"]],
+    [{ ...attackMiracle, imageId: "x" }, ["CUSTOM_IMAGE_ID"]],
+    [{ ...effectMiracle, element: "FIRE" }, ["CUSTOM_ELEMENT"]],
+    [{ ...effectMiracle, attack: 5 }, ["CUSTOM_UNKNOWN_FIELDS"]],
+    [{ ...effectMiracle, effects: [] }, ["CUSTOM_NO_EFFECT"]],
+    [
+      { ...effectMiracle, effects: Array(4).fill(effect()) },
+      ["CUSTOM_EFFECT_COUNT"]
+    ],
+    [{ ...attackMiracle, effects: [effect()] }, ["CUSTOM_EFFECT_WHEN_CATEGORY"]],
+    [
+      { ...effectMiracle, effects: [effect({ when: "DAMAGE_DEALT" })] },
+      ["CUSTOM_EFFECT_WHEN_CATEGORY"]
+    ],
+    [{ ...weapon, form: "ATTACK", effects: [], imageId: null }, [
+      "CUSTOM_UNKNOWN_FIELDS"
+    ]]
+  ];
+  for (const [card, expected] of refused) {
+    assert.deepEqual(codesOf(card), expected, JSON.stringify(card));
+  }
+  assert.deepEqual(codesOf(attackMiracle, 2), ["CUSTOM_CATEGORY"]);
+});
+
+test("T-080 a deck with miracles is a version 3 deck of up to 20 cards", () => {
+  const miracles = Array.from({ length: 20 }, (_, index) => ({
+    ...(index % 2 === 0 ? attackMiracle : effectMiracle),
+    cardDefinitionId: `custom-m${index}`,
+    name: `奇跡${index}`
+  }));
+  const issues = (cards: unknown[], entry: string, version = 3): string[] =>
+    deckPresetIssues({
+      ...deck(version, cards) as object,
+      cards: [
+        ...(entry === "" ? [] : [{ cardDefinitionId: entry, weight: 1 }]),
+        { cardDefinitionId: "custom-m0", weight: 1 }
+      ]
+    }).map(({ code }) => code);
+  assert.deepEqual(issues(miracles, "bronze-club"), []);
+  assert.deepEqual(
+    issues([...miracles, { ...weapon, effects: [], imageId: null }], "bronze-club")[0],
+    "CUSTOM_CARD_COUNT"
+  );
+  // As in the standard catalog, only a weapon makes sure that the match ends.
+  assert.deepEqual(issues(miracles, ""), ["NO_STANDALONE_WEAPON"]);
+  assert.ok(issues(miracles, "bronze-club", 2).includes("CUSTOM_CATEGORY"));
+});
+
+test("T-080 miracles are defined and described like the standard ones", () => {
+  assert.deepEqual(customCardDefinition(attackMiracle), {
+    cardDefinitionId: "custom-storm",
+    category: "MIRACLE",
+    element: "WATER",
+    nameTextKey: "card.custom-storm.name",
+    effectTextKey: "card.custom-storm.effect",
+    mpCost: 6,
+    instructions: [
+      { kind: "ATTACK", amount: 9, additive: false },
+      { kind: "HIT_RATE", percent: 75 },
+      { kind: "ADD_CALAMITY", calamity: "FOG", timing: "ON_DAMAGE" }
+    ]
+  });
+  assert.deepEqual(customCardDefinition(effectMiracle).instructions, []);
+  assert.deepEqual(customCardDefinition(effectMiracle).effects, [effect()]);
+  assert.equal(
+    customCardText({
+      ...attackMiracle,
+      effects: [effect({ when: "ATTACK_FINISHED" })]
+    }).effect,
+    "攻9 / 命中75% / ダメージで霧 / 攻撃が終わったとき、自分のHP+10"
+  );
+  assert.equal(customCardText(effectMiracle).effect, "使ったとき、自分のHP+10");
 });

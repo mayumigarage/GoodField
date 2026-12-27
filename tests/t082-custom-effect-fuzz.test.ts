@@ -16,8 +16,12 @@ import { advanceCpuControllers } from "../packages/server/src/session.ts";
 import {
   CUSTOM_CARD_CURES,
   CUSTOM_CARD_ELEMENTS,
-  CUSTOM_CARD_HIT_RATES
+  CUSTOM_CARD_HIT_RATES,
+  CUSTOM_MIRACLE_ELEMENTS,
+  CUSTOM_MIRACLE_FORMS,
+  CUSTOM_MIRACLE_MP_COST
 } from "../packages/shared/src/custom-card.ts";
+import type { CustomCardKind } from "../packages/shared/src/custom-card.ts";
 import {
   CUSTOM_EFFECT_ACTION_KINDS,
   CUSTOM_EFFECT_AMOUNT_BASES,
@@ -163,25 +167,53 @@ function randomAction(rng: Random): unknown {
 /** Draws until the validation accepts the effect. */
 function randomEffect(
   rng: Random,
-  category: "WEAPON" | "ARMOR" | "GOODS"
+  kind: CustomCardKind
 ): CustomEffect {
   for (;;) {
     const checked = checkCustomEffects([{
-      when: rng.pick(CUSTOM_EFFECT_WHENS_BY_CATEGORY[category]),
+      when: rng.pick(CUSTOM_EFFECT_WHENS_BY_CATEGORY[kind]),
       conditions: Array.from({ length: rng.pick([0, 0, 0, 1, 2]) }, () =>
         randomCondition(rng)
       ),
       target: rng.pick(CUSTOM_EFFECT_TARGETS),
       actions: Array.from({ length: 1 + rng.below(3) }, () => randomAction(rng))
-    }], category);
+    }], kind);
     if (checked.effects?.[0]) return checked.effects[0];
   }
+}
+
+function randomMiracle(rng: Random, index: number): unknown {
+  const form = rng.pick(CUSTOM_MIRACLE_FORMS);
+  return {
+    cardDefinitionId: `custom-f${index}`,
+    name: `無作為${index}`,
+    category: "MIRACLE",
+    element: rng.pick<string>(CUSTOM_MIRACLE_ELEMENTS[form]),
+    // Mostly cheap, so that they are also cast again.
+    mpCost: rng.pick([2, 2, 3, 5, CUSTOM_MIRACLE_MP_COST.max]),
+    form,
+    ...(form === "ATTACK"
+      ? {
+          attack: 1 + rng.below(12),
+          hitRate: rng.pick(CUSTOM_CARD_HIT_RATES),
+          calamity:
+            rng.below(3) > 0 ? null : rng.pick(CUSTOM_EFFECT_CALAMITIES)
+        }
+      : {}),
+    effects: Array.from({ length: 1 + rng.below(3) }, () =>
+      randomEffect(rng, `${form}_MIRACLE`)
+    ),
+    imageId: null
+  };
 }
 
 function randomCard(rng: Random, index: number): unknown {
   // The first one is a weapon, which every deck needs.
   const category =
-    index === 0 ? "WEAPON" : rng.pick(["WEAPON", "ARMOR", "GOODS"] as const);
+    index === 0
+      ? "WEAPON"
+      : rng.pick(["WEAPON", "ARMOR", "GOODS", "MIRACLE"] as const);
+  if (category === "MIRACLE") return randomMiracle(rng, index);
   const additive = category === "WEAPON" && index > 0 && rng.below(4) === 0;
   return {
     cardDefinitionId: `custom-f${index}`,
@@ -325,6 +357,7 @@ test("T-082 matches with random valid cards go on, repeat and resume", (context)
   let ended = 0;
   let resumedQuestions = 0;
   const seen = new Set<string>();
+  const castAgain = new Set<string>();
   for (let index = 0; index < decks; index += 1) {
     const seed = `t082-${index}`;
     const rng = random(seed);
@@ -369,6 +402,17 @@ test("T-082 matches with random valid cards go on, repeat and resume", (context)
       for (const event of advanced.events) {
         seen.add(event.type);
         if (
+          event.type === "MIRACLE_CAST" &&
+          event.cardDefinitionId.startsWith("custom-")
+        ) {
+          const card = deck.schemaVersion === 1
+            ? undefined
+            : deck.customCards.find(
+                ({ cardDefinitionId }) => cardDefinitionId === event.cardDefinitionId
+              );
+          castAgain.add("form" in card! ? String(card.form) : "");
+        }
+        if (
           event.type === "CARD_TRANSFERRED" &&
           event.visibility.scope === "PLAYERS"
         ) {
@@ -397,6 +441,7 @@ test("T-082 matches with random valid cards go on, repeat and resume", (context)
   assert.ok(mostEvents <= MAX_EVENTS_PER_COMMAND, `${mostEvents}`);
   assert.ok(seen.has("CUSTOM_EFFECT_TRIGGERED"));
   assert.ok(resumedQuestions > 0);
+  assert.deepEqual([...castAgain].sort(), ["ATTACK", "EFFECT"]);
   context.diagnostic(
     `${decks * CARDS_PER_DECK} cards, ${decks} matches (${ended} decided), ` +
     `${commandCount} commands, ${offerCount} offers, ` +

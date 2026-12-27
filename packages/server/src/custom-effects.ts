@@ -110,8 +110,8 @@ function matchDefinition(
   return definition;
 }
 
-/** Whether using the goods card takes a chosen enemy (9.4, 8). */
-export function customGoodsUseOpponent(definition: CardDefinition): boolean {
+/** Whether using the goods card or miracle takes a chosen enemy (9.4, 8). */
+export function customUseTakesOpponent(definition: CardDefinition): boolean {
   return (definition.effects ?? []).some(
     ({ when, target, conditions }) =>
       when === "USED" &&

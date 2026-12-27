@@ -61,7 +61,7 @@ import {
   answerCustomEffect,
   customEffectDefense,
   customEffectSteps,
-  customGoodsUseOpponent,
+  customUseTakesOpponent,
   defenseEffectSteps,
   startCustomEffects
 } from "./custom-effects.ts";
@@ -831,7 +831,7 @@ function dreamUsageSignature(definition: CardDefinition): string {
       usages.add(instruction.kind);
     }
   }
-  if (customGoodsUseOpponent(definition)) usages.add("TARGET:ENEMY");
+  if (customUseTakesOpponent(definition)) usages.add("TARGET:ENEMY");
   return [definition.category, ...[...usages].sort()].join("|");
 }
 
@@ -3225,8 +3225,8 @@ function resumeAfterCustomEffects(
   }
 }
 
-/** Uses a goods card with effects; null while it waits for an answer. */
-function useCustomGoods(
+/** Uses a goods card or miracle with effects; null while it waits for an answer. */
+function useCustomCard(
   context: EngineContext,
   input: {
     seriesId: string;
@@ -3828,7 +3828,7 @@ export function isSupportiveDirectAction(definition: CardDefinition): boolean {
 
 export function directEffectTargetsEnemy(definition: CardDefinition): boolean {
   return (
-    customGoodsUseOpponent(definition) ||
+    customUseTakesOpponent(definition) ||
     instructionsOfKind(definition, "ADD_CALAMITY").some(
       ({ timing }) => timing === "IMMEDIATE"
     ) ||
@@ -4057,7 +4057,7 @@ function continueConfusionActions(context: EngineContext): void {
     if (candidate.type === "DIRECT") {
       const { definition } = candidate.source;
       const finished = definition.effects
-        ? useCustomGoods(context, {
+        ? useCustomCard(context, {
             seriesId: `${context.state.matchId}:phenomenon-action:${context.state.eventSequence + 1}`,
             ownerId: slot.playerId,
             targetId: targetPlayerId,
@@ -4758,13 +4758,17 @@ function handleDirectAction(
   }
 
   if (definition.effects) {
-    const finished = useCustomGoods(context, {
+    const finished = useCustomCard(context, {
       seriesId: command.commandId,
       ownerId: actor.playerId,
       targetId: target.playerId,
       definition,
       asks: true,
-      grantCount: sources.length
+      // As for a standard miracle, casting a learned one again is refilled only
+      // when it was aimed at an enemy.
+      grantCount: targetsEnemy
+        ? sources.length
+        : sources.filter(({ cardInstance }) => cardInstance).length
     });
     if (finished) resumeAfterCustomEffects(context, finished);
     return null;

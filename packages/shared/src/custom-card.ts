@@ -50,9 +50,22 @@ export const CUSTOM_CARD_ELEMENTS = {
   GOODS: ["PHYSICAL"]
 } as const satisfies Record<string, readonly Element[]>;
 
+export const CUSTOM_MIRACLE_FORMS = ["ATTACK", "EFFECT"] as const;
+export const CUSTOM_MIRACLE_MP_COST = { min: 2, max: 30 } as const;
+export const CUSTOM_MIRACLE_ELEMENTS = {
+  ATTACK: CUSTOM_CARD_ELEMENTS.WEAPON,
+  EFFECT: ["PHYSICAL"]
+} as const satisfies Record<CustomMiracleForm, readonly Element[]>;
+
 const CUSTOM_CARD_ID_PATTERN = /^custom-[a-z0-9]{1,24}$/u;
 
 export type CustomCardCategory = keyof typeof CUSTOM_CARD_ELEMENTS;
+export type CustomMiracleForm = (typeof CUSTOM_MIRACLE_FORMS)[number];
+/** What decides the fields and the moments of a card. */
+export type CustomCardKind =
+  | CustomCardCategory
+  | "ATTACK_MIRACLE"
+  | "EFFECT_MIRACLE";
 
 type CustomCardOf<C extends CustomCardCategory, Fields> = {
   /** Unique only within its deck: another deck may use it differently. */
@@ -84,8 +97,35 @@ export type CustomGoods = CustomCardOf<"GOODS", {
   cure: (typeof CUSTOM_CARD_CURES)[number];
 }>;
 
-/** A card made by a player from fixed fields, never from raw instructions. */
+type CustomMiracleOf<F extends CustomMiracleForm, Fields> = {
+  cardDefinitionId: string;
+  name: string;
+  category: "MIRACLE";
+  element: (typeof CUSTOM_MIRACLE_ELEMENTS)[F][number];
+  mpCost: number;
+  /** An attack like that of a weapon, or only the assembled effects. */
+  form: F;
+  effects: CustomEffect[];
+  imageId: null;
+} & Fields;
+
+/** Only in a schemaVersion 3 deck. Like a standard miracle it has no price. */
+export type CustomMiracle =
+  | CustomMiracleOf<
+      "ATTACK",
+      Pick<CustomWeapon, "attack" | "hitRate" | "calamity">
+    >
+  | CustomMiracleOf<"EFFECT", unknown>;
+
+/**
+ * A card made by a player from fixed fields, never from raw instructions.
+ *
+ * The lists of decks and views are typed with this, but can also hold a
+ * CustomMiracle. It joins this type, and its issue codes join
+ * CustomCardIssueCode, once every screen of the client handles miracles.
+ */
 export type CustomCard = CustomWeapon | CustomArmor | CustomGoods;
+export type AnyCustomCard = CustomCard | CustomMiracle;
 
 export type CustomCardIssueCode =
   | "CUSTOM_CARDS_NOT_ARRAY"
@@ -112,6 +152,7 @@ export type CustomCardIssueCode =
   | "CUSTOM_NO_EFFECT"
   | "CUSTOM_IMAGE_ID"
   | CustomEffectIssueCode;
+export type CustomMiracleIssueCode = "CUSTOM_MP_COST" | "CUSTOM_FORM";
 
 /**
  * `index` is the position in `customCards`; the other indexes are those of an
@@ -131,20 +172,18 @@ export type CustomCardsCheck = {
   /** The cards without issues. */
   cards: CustomCard[];
   /** The category of every usable ID, also of cards that have other issues. */
-  categories: ReadonlyMap<string, CustomCardCategory | null>;
+  categories: ReadonlyMap<string, AnyCustomCard["category"] | null>;
 };
 
-const BASE_KEYS = [
-  "cardDefinitionId",
-  "name",
-  "category",
-  "element",
-  "price"
-] as const;
-const FIELD_KEYS: Readonly<Record<CustomCardCategory, readonly string[]>> = {
-  WEAPON: [...BASE_KEYS, "attack", "additive", "hitRate", "calamity"],
-  ARMOR: [...BASE_KEYS, "defense"],
-  GOODS: [...BASE_KEYS, "hp", "mp", "cure"]
+const BASE_KEYS = ["cardDefinitionId", "name", "category", "element"] as const;
+const FIELD_KEYS: Readonly<Record<CustomCardKind, readonly string[]>> = {
+  WEAPON: [...BASE_KEYS, "price", "attack", "additive", "hitRate", "calamity"],
+  ARMOR: [...BASE_KEYS, "price", "defense"],
+  GOODS: [...BASE_KEYS, "price", "hp", "mp", "cure"],
+  ATTACK_MIRACLE: [
+    ...BASE_KEYS, "mpCost", "form", "attack", "hitRate", "calamity"
+  ],
+  EFFECT_MIRACLE: [...BASE_KEYS, "mpCost", "form"]
 };
 const EFFECT_FIELD_KEYS = ["effects", "imageId"] as const;
 
@@ -171,14 +210,16 @@ function isRecovery(value: unknown): value is number {
   );
 }
 
-type Report = (code: CustomCardIssueCode, problem: string) => void;
+type Report = (
+  code: CustomCardIssueCode | CustomMiracleIssueCode,
+  problem: string
+) => void;
 
-function checkWeapon(
+function checkAttack(
   value: Record<string, unknown>,
   report: Report
-): Pick<CustomWeapon, "attack" | "additive" | "hitRate" | "calamity"> | null {
+): Pick<CustomWeapon, "attack" | "hitRate" | "calamity"> | null {
   const attack = ownValue(value, "attack");
-  const additive = ownValue(value, "additive");
   const hitRate = oneOf(CUSTOM_CARD_HIT_RATES, ownValue(value, "hitRate"));
   const calamityValue = ownValue(value, "calamity");
   const calamity =
@@ -192,23 +233,29 @@ function checkWeapon(
       `.attack must be an integer from 1 to ${MAX_CUSTOM_CARD_POWER}`
     );
   }
-  if (typeof additive !== "boolean") {
-    report("CUSTOM_ADDITIVE", ".additive must be a boolean");
-  }
   if (hitRate === undefined) {
     report("CUSTOM_HIT_RATE", ".hitRate must be 25, 50, 75 or 100");
   }
   if (calamity === undefined) {
     report("CUSTOM_CALAMITY", ".calamity must be null or a calamity");
   }
-  if (
-    !attackIsValid ||
-    typeof additive !== "boolean" ||
-    hitRate === undefined ||
-    calamity === undefined
-  ) {
+  return attackIsValid && hitRate !== undefined && calamity !== undefined
+    ? { attack, hitRate, calamity }
+    : null;
+}
+
+function checkWeapon(
+  value: Record<string, unknown>,
+  report: Report
+): Pick<CustomWeapon, "attack" | "additive" | "hitRate" | "calamity"> | null {
+  const fields = checkAttack(value, report);
+  const additive = ownValue(value, "additive");
+  if (typeof additive !== "boolean") {
+    report("CUSTOM_ADDITIVE", ".additive must be a boolean");
     return null;
   }
+  if (fields === null) return null;
+  const { attack, hitRate, calamity } = fields;
   if (additive && (hitRate !== 100 || calamity !== null)) {
     report(
       "CUSTOM_ADDITIVE_EFFECTS",
@@ -255,6 +302,37 @@ function checkGoods(
   return { hp, mp, cure };
 }
 
+function checkMiracle(
+  value: Record<string, unknown>,
+  report: Report,
+  form: CustomMiracleForm,
+  hasEffects: boolean
+): Record<string, unknown> | null {
+  const mpCost = ownValue(value, "mpCost");
+  const { min, max } = CUSTOM_MIRACLE_MP_COST;
+  const mpCostIsValid = isIntegerBetween(mpCost, min, max);
+  if (!mpCostIsValid) {
+    report("CUSTOM_MP_COST", `.mpCost must be an integer from ${min} to ${max}`);
+  }
+  if (form === "EFFECT") {
+    if (!hasEffects) {
+      report("CUSTOM_NO_EFFECT", " must have at least one effect");
+    }
+    return mpCostIsValid && hasEffects ? { mpCost, form } : null;
+  }
+  const attack = checkAttack(value, report);
+  return mpCostIsValid && attack ? { mpCost, form, ...attack } : null;
+}
+
+function kindOf(
+  category: AnyCustomCard["category"],
+  form: CustomMiracleForm | undefined
+): CustomCardKind | null {
+  if (category !== "MIRACLE") return category;
+  if (form === undefined) return null;
+  return form === "ATTACK" ? "ATTACK_MIRACLE" : "EFFECT_MIRACLE";
+}
+
 /** Validates the untrusted `customCards` of a deck and copies its cards. */
 export function checkCustomCards(
   value: unknown,
@@ -262,7 +340,7 @@ export function checkCustomCards(
 ): CustomCardsCheck {
   const issues: CustomCardIssue[] = [];
   const cards: CustomCard[] = [];
-  const categories = new Map<string, CustomCardCategory | null>();
+  const categories = new Map<string, AnyCustomCard["category"] | null>();
   if (!Array.isArray(value)) {
     issues.push({
       code: "CUSTOM_CARDS_NOT_ARRAY",
@@ -281,7 +359,11 @@ export function checkCustomCards(
   for (let index = 0; index < value.length; index += 1) {
     const issueCountBefore = issues.length;
     const report: Report = (code, problem) => {
-      issues.push({ code, message: `customCards[${index}]${problem}`, index });
+      issues.push({
+        code: code as CustomCardIssueCode,
+        message: `customCards[${index}]${problem}`,
+        index
+      });
     };
     const entry: unknown = value[index];
     if (!isRecord(entry)) {
@@ -292,7 +374,8 @@ export function checkCustomCards(
     const category =
       categoryValue === "WEAPON" ||
       categoryValue === "ARMOR" ||
-      categoryValue === "GOODS"
+      categoryValue === "GOODS" ||
+      (categoryValue === "MIRACLE" && schemaVersion === 3)
         ? categoryValue
         : null;
 
@@ -329,17 +412,34 @@ export function checkCustomCards(
     }
 
     if (category === null) {
-      report("CUSTOM_CATEGORY", ".category must be WEAPON, ARMOR or GOODS");
+      report(
+        "CUSTOM_CATEGORY",
+        schemaVersion === 3
+          ? ".category must be WEAPON, ARMOR, GOODS or MIRACLE"
+          : ".category must be WEAPON, ARMOR or GOODS"
+      );
+      continue;
+    }
+    const form =
+      category === "MIRACLE"
+        ? oneOf(CUSTOM_MIRACLE_FORMS, ownValue(entry, "form"))
+        : undefined;
+    const kind = kindOf(category, form);
+    if (kind === null) {
+      report("CUSTOM_FORM", ".form must be ATTACK or EFFECT");
       continue;
     }
     const allowedKeys =
       schemaVersion === 3
-        ? [...FIELD_KEYS[category], ...EFFECT_FIELD_KEYS]
-        : FIELD_KEYS[category];
+        ? [...FIELD_KEYS[kind], ...EFFECT_FIELD_KEYS]
+        : FIELD_KEYS[kind];
     if (hasUnknownKeys(entry, allowedKeys)) {
       report("CUSTOM_UNKNOWN_FIELDS", " has unknown fields");
     }
-    const elements: readonly Element[] = CUSTOM_CARD_ELEMENTS[category];
+    const elements: readonly Element[] =
+      category === "MIRACLE"
+        ? CUSTOM_MIRACLE_ELEMENTS[form!]
+        : CUSTOM_CARD_ELEMENTS[category];
     const element = oneOf(elements, ownValue(entry, "element"));
     if (element === undefined) {
       report("CUSTOM_ELEMENT", `.element must be ${elements.join(", ")}`);
@@ -349,7 +449,10 @@ export function checkCustomCards(
       category === "GOODS"
         ? MAX_CUSTOM_GOODS_PRICE
         : MAX_CUSTOM_EQUIPMENT_PRICE;
-    if (!isIntegerBetween(price, 1, maximumPrice)) {
+    if (
+      category !== "MIRACLE" &&
+      !isIntegerBetween(price, 1, maximumPrice)
+    ) {
       report(
         "CUSTOM_PRICE",
         `.price must be an integer from 1 to ${maximumPrice}`
@@ -361,7 +464,7 @@ export function checkCustomCards(
       const effectsValue = ownValue(entry, "effects");
       // Broken effects are reported as such, not also as a missing effect.
       hasEffects = Array.isArray(effectsValue) && effectsValue.length > 0;
-      const checked = checkCustomEffects(effectsValue, category);
+      const checked = checkCustomEffects(effectsValue, kind);
       for (const { message, ...issue } of checked.issues) {
         issues.push({
           ...issue,
@@ -381,14 +484,16 @@ export function checkCustomCards(
         ? checkWeapon(entry, report)
         : category === "ARMOR"
           ? checkArmor(entry, report)
-          : checkGoods(entry, report, hasEffects);
+          : category === "GOODS"
+            ? checkGoods(entry, report, hasEffects)
+            : checkMiracle(entry, report, form!, hasEffects);
     if (fields !== null && issues.length === issueCountBefore) {
       cards.push({
         cardDefinitionId,
         name,
         category,
         element,
-        price,
+        ...(category === "MIRACLE" ? {} : { price }),
         ...fields,
         ...effectFields
       } as CustomCard);
@@ -397,22 +502,34 @@ export function checkCustomCards(
   return { issues, cards, categories };
 }
 
-function customCardInstructions(card: CustomCard): EffectInstruction[] {
+function attackInstructions(
+  { attack, hitRate, calamity }: Pick<
+    CustomWeapon,
+    "attack" | "hitRate" | "calamity"
+  >,
+  additive: boolean
+): EffectInstruction[] {
+  return [
+    { kind: "ATTACK", amount: attack, additive },
+    ...(hitRate === 100
+      ? []
+      : [{ kind: "HIT_RATE" as const, percent: hitRate }]),
+    ...(calamity === null
+      ? []
+      : [{
+          kind: "ADD_CALAMITY" as const,
+          calamity,
+          timing: "ON_DAMAGE" as const
+        }])
+  ];
+}
+
+function customCardInstructions(card: AnyCustomCard): EffectInstruction[] {
   switch (card.category) {
     case "WEAPON":
-      return [
-        { kind: "ATTACK", amount: card.attack, additive: card.additive },
-        ...(card.hitRate === 100
-          ? []
-          : [{ kind: "HIT_RATE" as const, percent: card.hitRate }]),
-        ...(card.calamity === null
-          ? []
-          : [{
-              kind: "ADD_CALAMITY" as const,
-              calamity: card.calamity,
-              timing: "ON_DAMAGE" as const
-            }])
-      ];
+      return attackInstructions(card, card.additive);
+    case "MIRACLE":
+      return card.form === "ATTACK" ? attackInstructions(card, false) : [];
     case "ARMOR":
       return [{ kind: "DEFENSE", amount: card.defense }];
     case "GOODS":
@@ -431,14 +548,16 @@ function customCardInstructions(card: CustomCard): EffectInstruction[] {
 }
 
 /** The definition the rules engine plays, like that of a standard card. */
-export function customCardDefinition(card: CustomCard): CardDefinition {
+export function customCardDefinition(card: AnyCustomCard): CardDefinition {
   return {
     cardDefinitionId: card.cardDefinitionId,
     category: card.category,
     element: card.element,
     nameTextKey: `card.${card.cardDefinitionId}.name`,
     effectTextKey: `card.${card.cardDefinitionId}.effect`,
-    price: card.price,
+    ...(card.category === "MIRACLE"
+      ? { mpCost: card.mpCost }
+      : { price: card.price }),
     instructions: customCardInstructions(card),
     ...(card.effects?.length
       ? { effects: structuredClone(card.effects) }
@@ -451,7 +570,7 @@ export function customCardDefinition(card: CustomCard): CardDefinition {
  * of the standard catalog, so that it cannot disagree with what the card does.
  */
 export function customCardText(
-  card: CustomCard
+  card: AnyCustomCard
 ): { name: string; effect: string } {
   const parts = customCardInstructions(card).map((instruction) => {
     switch (instruction.kind) {
@@ -482,7 +601,7 @@ export function customCardText(
 /** A standard card, or one of the custom cards that belong to the match. */
 export function findCardDefinition(
   cardDefinitionId: string,
-  customCards: readonly CustomCard[] = []
+  customCards: readonly AnyCustomCard[] = []
 ): CardDefinition | undefined {
   const standard = CARD_DEFINITIONS_BY_ID.get(cardDefinitionId);
   if (standard) return standard;

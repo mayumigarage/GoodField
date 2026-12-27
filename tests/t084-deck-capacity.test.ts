@@ -44,11 +44,12 @@ function largestDeck(): DeckPreset {
   const customCards = Array.from({ length: 20 }, (_, index) => ({
     cardDefinitionId: `custom-${String(index).padStart(24, "z")}`,
     name: `${EMOJI.repeat(11)}${String.fromCodePoint(0x1f600 + index)}`,
-    category: "WEAPON",
+    // An attack miracle is a little longer than the same weapon.
+    category: "MIRACLE",
     element: "PHYSICAL",
-    price: 30,
+    mpCost: 30,
+    form: "ATTACK",
     attack: 30,
-    additive: false,
     hitRate: 100,
     calamity: "HEAVEN_SICKNESS",
     imageId: null,

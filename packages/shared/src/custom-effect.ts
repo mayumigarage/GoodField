@@ -4,7 +4,7 @@
  * untrusted input and the generated Japanese text.
  */
 import type { Calamity } from "./card-types.ts";
-import type { CustomCardCategory } from "./custom-card.ts";
+import type { CustomCardKind } from "./custom-card.ts";
 import {
   hasUnknownKeys,
   isIntegerBetween,
@@ -26,12 +26,14 @@ export const CUSTOM_EFFECT_WHENS = [
 ] as const;
 export type CustomEffectWhen = (typeof CUSTOM_EFFECT_WHENS)[number];
 
-/** Which moments each category of card has. */
+/** Which moments each category of card, or form of miracle, has. */
 export const CUSTOM_EFFECT_WHENS_BY_CATEGORY = {
   WEAPON: ["DAMAGE_DEALT", "ATTACK_FINISHED"],
   ARMOR: ["DEFENDED", "FULLY_BLOCKED", "DAMAGE_TAKEN"],
-  GOODS: ["USED"]
-} as const satisfies Record<CustomCardCategory, readonly CustomEffectWhen[]>;
+  GOODS: ["USED"],
+  ATTACK_MIRACLE: ["DAMAGE_DEALT", "ATTACK_FINISHED"],
+  EFFECT_MIRACLE: ["USED"]
+} as const satisfies Record<CustomCardKind, readonly CustomEffectWhen[]>;
 
 /** The only moments that have a damage to measure an amount by. */
 export const CUSTOM_EFFECT_DAMAGE_WHENS = [
@@ -638,10 +640,10 @@ function checkAction(
 
 const EFFECT_KEYS = ["when", "conditions", "target", "actions"] as const;
 
-/** Validates the untrusted `effects` of a card of this category. */
+/** Validates the untrusted `effects` of a card of this kind. */
 export function checkCustomEffects(
   value: unknown,
-  category: CustomCardCategory
+  kind: CustomCardKind
 ): CustomEffectsCheck {
   const issues: CustomEffectIssue[] = [];
   const effects: CustomEffect[] = [];
@@ -676,12 +678,12 @@ export function checkCustomEffects(
     if (when === undefined) {
       report("CUSTOM_EFFECT_WHEN", ".when is not a moment");
     } else if (
-      oneOf<CustomEffectWhen>(CUSTOM_EFFECT_WHENS_BY_CATEGORY[category], when)
+      oneOf<CustomEffectWhen>(CUSTOM_EFFECT_WHENS_BY_CATEGORY[kind], when)
         === undefined
     ) {
       report(
         "CUSTOM_EFFECT_WHEN_CATEGORY",
-        `.when cannot happen to a card of category ${category}`
+        `.when cannot happen to a card of kind ${kind}`
       );
     }
     const target = oneOf(CUSTOM_EFFECT_TARGETS, ownValue(entry, "target"));
