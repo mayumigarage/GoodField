@@ -21,6 +21,7 @@ import type {
   CustomEffectIssue,
   CustomEffectIssueCode
 } from "./custom-effect.ts";
+import { isCustomImageId } from "./custom-image.ts";
 import {
   displayNameKey,
   hasUnknownKeys,
@@ -76,8 +77,8 @@ type CustomCardOf<C extends CustomCardCategory, Fields> = {
   price: number;
   /** Required in a schemaVersion 3 deck and absent from a version 2 one. */
   effects?: CustomEffect[];
-  /** Like `effects`. Images cannot be attached yet. */
-  imageId?: null;
+  /** Like `effects`. The SHA-256 of the picture, or null for the common art. */
+  imageId?: string | null;
 } & Fields;
 
 export type CustomWeapon = CustomCardOf<"WEAPON", {
@@ -106,7 +107,7 @@ type CustomMiracleOf<F extends CustomMiracleForm, Fields> = {
   /** An attack like that of a weapon, or only the assembled effects. */
   form: F;
   effects: CustomEffect[];
-  imageId: null;
+  imageId: string | null;
 } & Fields;
 
 /** Only in a schemaVersion 3 deck. Like a standard miracle it has no price. */
@@ -504,7 +505,9 @@ export function checkCustomCards(
         `.price must be an integer from 1 to ${maximumPrice}`
       );
     }
-    let effectFields: { effects: CustomEffect[]; imageId: null } | null = null;
+    let effectFields:
+      | { effects: CustomEffect[]; imageId: string | null }
+      | null = null;
     let hasEffects = false;
     if (schemaVersion === 3) {
       const effectsValue = ownValue(entry, "effects");
@@ -518,11 +521,14 @@ export function checkCustomCards(
           index
         });
       }
-      if (ownValue(entry, "imageId") !== null) {
-        report("CUSTOM_IMAGE_ID", ".imageId must be null");
-      }
-      if (checked.effects) {
-        effectFields = { effects: checked.effects, imageId: null };
+      const imageId = ownValue(entry, "imageId");
+      if (imageId !== null && !isCustomImageId(imageId)) {
+        report(
+          "CUSTOM_IMAGE_ID",
+          ".imageId must be null or a SHA-256 in lowercase hexadecimal"
+        );
+      } else if (checked.effects) {
+        effectFields = { effects: checked.effects, imageId };
       }
     }
     const fields =

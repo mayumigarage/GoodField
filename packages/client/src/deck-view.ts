@@ -193,7 +193,7 @@ export const DECK_ISSUE_TEXT: Readonly<Record<DeckPresetIssueCode, string>> = {
   CUSTOM_NO_EFFECT:
     "このままでは何も起きません。「効果」で効果を1つ以上足してください" +
     "（雑貨は「基本」の回復や災いの解除でも構いません）。",
-  CUSTOM_IMAGE_ID: "画像はまだ付けられません。",
+  CUSTOM_IMAGE_ID: "画像の指定が正しくありません。画像を選び直すか、外してください。",
   CUSTOM_MP_COST:
     `消費MPは${CUSTOM_MIRACLE_MP_COST.min}～${CUSTOM_MIRACLE_MP_COST.max}` +
     "の整数にしてください。",

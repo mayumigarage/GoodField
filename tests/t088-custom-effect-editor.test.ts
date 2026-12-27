@@ -487,10 +487,9 @@ test("T-088 the form has three labelled sections and no dead controls", () => {
   );
   const art = html.slice(html.indexOf('id="custom-panel-art"'));
   assert.match(art, /共通の絵が使われます/u);
-  assert.equal(
-    /<(?:button|input|select)/u.test(art.slice(0, art.indexOf("gf-custom-preview"))),
-    false
-  );
+  // Nothing can be cropped or removed before there is an image.
+  assert.match(art, /data-custom-image-remove hidden/u);
+  assert.match(art, /data-custom-crop hidden/u);
   const ids = [...html.matchAll(/ id="([^"]+)"/gu)].map(([, id]) => id);
   assert.equal(new Set(ids).size, ids.length);
   for (const [, refs = ""] of html.matchAll(/aria-describedby="([^"]+)"/gu)) {

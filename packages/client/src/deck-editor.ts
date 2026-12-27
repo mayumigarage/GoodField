@@ -33,6 +33,11 @@ import {
   openCustomCardExamples
 } from "./custom-card-editor.ts";
 import type { CustomCardForm } from "./custom-card-editor.ts";
+import { knownCustomImage } from "./custom-image-registry.ts";
+import {
+  cleanUpCustomImages,
+  storeCustomImage
+} from "./custom-image-store.ts";
 import {
   createCustomCardId,
   createUserDeckId,
@@ -42,7 +47,8 @@ import {
   loadUserDecks,
   MAX_DECK_IMPORT_SIZE,
   MAX_USER_DECKS,
-  saveUserDeck
+  saveUserDeck,
+  USER_DECKS_STORAGE_KEY
 } from "./deck-store.ts";
 import type { DeckStorage, UserDecks } from "./deck-store.ts";
 import {
@@ -695,6 +701,29 @@ export function renderDeckEditor(draft: DeckDraft): string {
   `;
 }
 
+/** Called without an open draft, whose images might not be saved yet. */
+function cleanUpImages(storage: DeckStorage): void {
+  let savedDecks: string;
+  try {
+    savedDecks = storage.getItem(USER_DECKS_STORAGE_KEY) ?? "";
+  } catch {
+    return;
+  }
+  void cleanUpCustomImages(savedDecks);
+}
+
+/**
+ * Stores the images of a saved deck again. Another tab may have deleted the
+ * deck, and with it the images, while this draft was open.
+ */
+function keepImages(deck: DeckPreset): void {
+  for (const { imageId } of customCardsOf(deck)) {
+    const bytes = imageId ? knownCustomImage(imageId) : null;
+    // They were stored when they were chosen, so a failure loses nothing.
+    if (bytes) storeCustomImage(bytes).catch(() => undefined);
+  }
+}
+
 function downloadText(
   documentObject: Document,
   fileName: string,
@@ -768,6 +797,7 @@ export function mountDeckManager(
     container.innerHTML = renderDeckList(saved);
     hasUnsavedChanges = () => false;
     back = options.onExit;
+    cleanUpImages(storage);
     const report = (text: string): void => {
       find("[data-deck-status]").textContent = text;
     };
@@ -1177,7 +1207,10 @@ export function mountDeckManager(
       }
       const deck = deckFromDraft(draft, draft.presetId ?? createUserDeckId());
       const result = saveUserDeck(storage, deck);
-      if (result.ok) showList(`「${deck.name}」を保存しました。`);
+      if (result.ok) {
+        keepImages(deck);
+        showList(`「${deck.name}」を保存しました。`);
+      }
       else setText(find("[data-deck-save-error]"), result.message);
     });
 

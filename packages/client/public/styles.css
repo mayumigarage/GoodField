@@ -1213,6 +1213,57 @@ a:focus-visible {
   border-radius: 6px;
 }
 
+.gf-custom-art,
+.gf-custom-crop {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+
+:is(.gf-custom-art, .gf-custom-crop)[hidden] {
+  display: none;
+}
+
+.gf-custom-crop canvas {
+  width: 240px;
+  max-width: 100%;
+  height: auto;
+  border: 3px solid #008f6f;
+  border-radius: 6px;
+  cursor: move;
+  touch-action: none;
+}
+
+.gf-custom-crop canvas:focus-visible {
+  outline: 3px solid #d07a00;
+  outline-offset: 2px;
+}
+
+.gf-custom-crop > div {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.gf-custom-crop p {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+.gf-custom-crop label {
+  margin-bottom: 8px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-weight: 700;
+}
+
+.gf-custom-crop input {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+}
+
 .gf-effect {
   position: relative;
   min-width: 0;

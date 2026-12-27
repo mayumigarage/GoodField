@@ -52,7 +52,7 @@ function largestDeck(): DeckPreset {
     attack: 30,
     hitRate: 100,
     calamity: "HEAVEN_SICKNESS",
-    imageId: null,
+    imageId: String(index).padStart(64, "f"),
     effects: [effect, effect, effect]
   }));
   const validation = validateDeckPreset({

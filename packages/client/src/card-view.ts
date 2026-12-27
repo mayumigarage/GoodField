@@ -14,6 +14,11 @@ import {
 } from "../../shared/src/custom-card.ts";
 import type { CustomCard } from "../../shared/src/custom-card.ts";
 import { customEffectText } from "../../shared/src/custom-effect.ts";
+import { isCustomImageId } from "../../shared/src/custom-image.ts";
+import {
+  customImageElementId,
+  findCustomImage
+} from "./custom-image-registry.ts";
 
 /**
  * Card texts and pictures for standard cards and for the custom cards of one
@@ -119,11 +124,23 @@ const ART_SHAPES: Readonly<Record<CustomCard["category"], string>> = {
  * The picture shared by all custom cards of a category and element. It is
  * drawn inline, so a custom ID never becomes an image request, and it says
  * 自作 so that nobody takes the card for a standard one.
+ *
+ * The card's own picture lies over the common one, below the marks. While it
+ * is unknown the reference points to nothing and the common picture shows.
  */
 export function renderCustomCardArt(
-  { category, element }: Pick<CustomCard, "category" | "element">,
+  { category, element, imageId }: Pick<
+    CustomCard,
+    "category" | "element" | "imageId"
+  >,
   className: string
 ): string {
+  let ownPicture = "";
+  if (isCustomImageId(imageId)) {
+    void findCustomImage(imageId);
+    ownPicture = `<use href="#${customImageElementId(imageId)}"
+    />`;
+  }
   return `<svg class="${className}" viewBox="0 0 100 100" aria-hidden="true"
     data-custom-art="${category}-${element}" style="text-shadow: none"
     font-family="Meiryo, 'Yu Gothic', 'Noto Sans JP', sans-serif"
@@ -133,7 +150,7 @@ export function renderCustomCardArt(
       stroke="#eeffee" stroke-width="2" stroke-dasharray="6 4"
     /><path d="${ART_SHAPES[category]}" fill="#eeffee"
       stroke="#2e4858" stroke-width="3" stroke-linejoin="round"
-    /><path d="M0 0H46V23H0Z" fill="#ffffaa"
+    />${ownPicture}<path d="M0 0H46V23H0Z" fill="#ffffaa"
     /><text x="23" y="18" font-size="19" fill="#4f4f4f">自作</text>${
       element === "PHYSICAL"
         ? ""

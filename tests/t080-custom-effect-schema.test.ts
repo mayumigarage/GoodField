@@ -523,9 +523,21 @@ test("T-080 effects and images belong to schema version 3 only", () => {
     "ENTRY_CARD"
   ]);
   assert.deepEqual(codesOf(deck(4, [goods])).includes("SCHEMA_VERSION"), true);
-  assert.deepEqual(codesOf(deck(3, [{ ...goods, imageId: "abc" }])), [
-    "CUSTOM_IMAGE_ID"
+  const imageId = "0123456789abcdef".repeat(4);
+  assert.deepEqual(codesOf(deck(3, [{ ...goods, imageId }])), []);
+  assert.deepEqual(codesOf(deck(2, [{ ...plain, imageId }])), [
+    "CUSTOM_UNKNOWN_FIELDS"
   ]);
+  for (const wrong of [
+    "abc", "", imageId.toUpperCase(), `${imageId}0`, imageId.slice(1),
+    ` ${imageId}`, `${imageId}\n`, "g".repeat(64), 0, false, [imageId], {}
+  ]) {
+    assert.deepEqual(
+      codesOf(deck(3, [{ ...goods, imageId: wrong }])),
+      ["CUSTOM_IMAGE_ID"],
+      JSON.stringify(wrong)
+    );
+  }
   assert.deepEqual(codesOf(deck(3, [{ ...goods, effects: [] }])), [
     "CUSTOM_NO_EFFECT"
   ]);

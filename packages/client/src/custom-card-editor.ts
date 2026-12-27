@@ -55,6 +55,10 @@ import type {
   EffectPath,
   EffectProblem
 } from "./custom-effect-form.ts";
+import {
+  mountCustomImageEditor,
+  renderCustomImageEditor
+} from "./custom-image-editor.ts";
 import { DECK_ISSUE_TEXT, escapeHtml } from "./deck-view.ts";
 
 const DEFAULT_WEIGHT = 5;
@@ -96,8 +100,7 @@ export type CustomCardForm = {
   mpCost: string;
   weight: string;
   effects: readonly EffectForm[];
-  /** Carried along until images can be chosen. */
-  imageId: NonNullable<CustomCard["imageId"]> | null;
+  imageId: string | null;
 };
 
 export type CustomCardField = Exclude<
@@ -518,6 +521,21 @@ export function renderKindFields(form: CustomCardForm): string {
   `;
 }
 
+/** The picture as chosen, also while other inputs have to be corrected. */
+function renderFormArt({ kind, element, imageId }: CustomCardForm): string {
+  const elements = customCardElements(kind);
+  return renderCustomCardArt(
+    {
+      category: kind === "ATTACK_MIRACLE" || kind === "EFFECT_MIRACLE"
+        ? "MIRACLE"
+        : kind,
+      element: elements.find((usable) => usable === element) ?? elements[0]!,
+      imageId
+    },
+    "gf-custom-art__image"
+  );
+}
+
 type SectionId = "basic" | "effects" | "art";
 const SECTIONS: ReadonlyArray<readonly [SectionId, string]> = [
   ["basic", "基本"],
@@ -593,8 +611,7 @@ export function renderCustomCardForm(
             }</div>`
           )}
           ${panel("art", `
-            <p>種類と属性に合わせた共通の絵が使われます。</p>
-            <div class="gf-custom-art" data-custom-art-panel></div>`)}
+            <div data-custom-art-panel>${renderCustomImageEditor()}</div>`)}
         </div>
         <div class="gf-custom-preview">
           <h4>カードの見本</h4>
@@ -663,6 +680,7 @@ export function openCustomCardDialog(
   let kindChanged = false;
   let closeWarned = false;
   let shownPreview = "";
+  let shownArt = "";
   let lastPreview: CustomCard | null = null;
   let trialNumber = 0;
   /** What the shown trial result belongs to. */
@@ -761,9 +779,11 @@ export function openCustomCardDialog(
     if (previewHtml !== shownPreview) {
       shownPreview = previewHtml;
       find("[data-custom-preview]").innerHTML = previewHtml;
-      find("[data-custom-art-panel]").innerHTML = preview
-        ? renderCustomCardArt(preview, "gf-custom-art__image")
-        : "";
+    }
+    const artHtml = renderFormArt(form);
+    if (artHtml !== shownArt) {
+      shownArt = artHtml;
+      find("[data-custom-image-art]").innerHTML = artHtml;
     }
     find<HTMLButtonElement>("[data-custom-trial-run]").disabled =
       preview === null;
@@ -896,9 +916,20 @@ export function openCustomCardDialog(
     }
   };
 
+  const imageEditor = mountCustomImageEditor(
+    find("[data-custom-art-panel]"),
+    form.imageId,
+    (imageId) => {
+      form = { ...form, imageId };
+      refresh();
+    }
+  );
+
   /** Closes at once when nothing was changed, and otherwise asks first. */
   const mayClose = (): boolean => {
-    if (closeWarned || form === initial) return true;
+    if (closeWarned || (form === initial && !imageEditor.isBusy())) {
+      return true;
+    }
     closeWarned = true;
     setText(
       find("[data-custom-close-note]"),
@@ -938,6 +969,11 @@ export function openCustomCardDialog(
   });
   root.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (imageEditor.isBusy()) {
+      showSection("art");
+      imageEditor.askToFinish();
+      return;
+    }
     const check = checkCustomCardForm(form, otherCards);
     if (check.result) {
       dialog.close();
