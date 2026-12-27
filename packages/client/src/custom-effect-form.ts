@@ -27,6 +27,7 @@ import {
 } from "../../shared/src/custom-effect.ts";
 import type {
   CustomEffect,
+  CustomEffectWhen,
   CustomEffectAction,
   CustomEffectActionKind,
   CustomEffectCondition,
@@ -203,7 +204,10 @@ export function effectForms(
 
 /** A valid effect to start from: goods help oneself, all others hurt. */
 export function newEffectForm(kind: CustomCardKind): EffectForm {
-  const when = CUSTOM_EFFECT_WHENS_BY_CATEGORY[kind][0];
+  const whens: readonly CustomEffectWhen[] =
+    CUSTOM_EFFECT_WHENS_BY_CATEGORY[kind];
+  const when = whens[0];
+  if (when === undefined) throw new Error(`${kind} cards take no effects`);
   const helps = when === "USED";
   return {
     when,
@@ -277,7 +281,8 @@ export function applyEffectCommand(
   kind: CustomCardKind
 ): { effects: readonly EffectForm[]; path: EffectPath | null } {
   if (command === "ADD_EFFECT") {
-    return effects.length >= MAX_CUSTOM_EFFECTS
+    return effects.length >= MAX_CUSTOM_EFFECTS ||
+        CUSTOM_EFFECT_WHENS_BY_CATEGORY[kind].length === 0
       ? { effects, path: null }
       : {
           effects: [...effects, newEffectForm(kind)],

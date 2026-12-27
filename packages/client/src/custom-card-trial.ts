@@ -1,7 +1,11 @@
-import { customCardKind } from "../../shared/src/custom-card.ts";
+import {
+  CUSTOM_MIRACLE_ANSWERS,
+  customCardKind
+} from "../../shared/src/custom-card.ts";
 import type {
   CustomCard,
   CustomCardKind,
+  CustomMiracle,
   CustomWeapon
 } from "../../shared/src/custom-card.ts";
 import { STANDARD_DECK_PRESET } from "../../shared/src/deck-preset.ts";
@@ -48,7 +52,12 @@ const MAX_ANSWERS = 50;
 const LEAKED_DAMAGE = 5;
 const MAX_BLADE_POWER = 30;
 
-type SceneSettings = TrialScene & { pinch: boolean; hurts: boolean };
+type SceneSettings = TrialScene & {
+  pinch: boolean;
+  hurts: boolean;
+  /** The enemy attacks with a miracle instead of a weapon. */
+  miracle?: boolean;
+};
 
 const SCENES: readonly SceneSettings[] = [
   { id: "NORMAL", label: "全員がHP40", pinch: false, hurts: false },
@@ -69,8 +78,44 @@ const ARMOR_SCENES: readonly SceneSettings[] = SCENES.flatMap((scene) => [
   }
 ]);
 
-export function trialScenes(kind: CustomCardKind): readonly TrialScene[] {
-  return kind === "ARMOR" ? ARMOR_SCENES : SCENES;
+/** For cards that only answer attacks, whose defense value is nothing. */
+const ANSWER_SCENES: readonly SceneSettings[] = SCENES.flatMap((scene) => [
+  { ...scene, label: `${scene.label}・敵の武器で攻撃される` },
+  {
+    ...scene,
+    id: `${scene.id}_MIRACLE`,
+    label: `${scene.label}・敵の奇跡で攻撃される`,
+    miracle: true
+  }
+]);
+
+function sceneSettings(
+  kind: CustomCardKind,
+  card: CustomCard | null
+): readonly SceneSettings[] {
+  if (kind === "DEFENSE_MIRACLE") return ANSWER_SCENES;
+  if (kind !== "ARMOR") return SCENES;
+  if (card?.category !== "ARMOR") return ARMOR_SCENES;
+  if (card.defense === 0) return ANSWER_SCENES;
+  const answersMiracles = CUSTOM_MIRACLE_ANSWERS.some((answer) =>
+    card.specials?.includes(answer)
+  );
+  return answersMiracles
+    ? [...ARMOR_SCENES, ...ANSWER_SCENES.filter(({ miracle }) => miracle)]
+    : ARMOR_SCENES;
+}
+
+export function trialScenes(
+  kind: CustomCardKind,
+  card: CustomCard | null = null
+): readonly TrialScene[] {
+  return sceneSettings(kind, card);
+}
+
+/** Whether the card is used when the enemy attacks. */
+function defends(card: CustomCard): boolean {
+  return card.category === "ARMOR" ||
+    (card.category === "MIRACLE" && card.form === "DEFENSE");
 }
 
 function blade(id: string, attack: number, additive: boolean): CustomWeapon {
@@ -89,12 +134,40 @@ function blade(id: string, attack: number, additive: boolean): CustomWeapon {
   };
 }
 
-/** The weapons with which the enemy attacks a player who tries armor. */
-function blades(card: CustomCard, hurts: boolean): CustomWeapon[] {
-  if (card.category !== "ARMOR") return [];
-  const power = card.defense + (hurts ? LEAKED_DAMAGE : 0);
+/** The cards with which the enemy attacks a player who tries a defense. */
+function blades(
+  card: CustomCard,
+  { hurts, miracle }: SceneSettings
+): Array<CustomWeapon | CustomMiracle> {
+  if (!defends(card)) return [];
+  const defense = card.category === "ARMOR" ? card.defense : 0;
+  const power = defense === 0
+    ? LEAKED_DAMAGE
+    : defense + (hurts ? LEAKED_DAMAGE : 0);
+  // Something to filter off.
+  const element = card.specials?.includes("FILTER_ATTACK_ELEMENT")
+    ? "FIRE"
+    : "PHYSICAL";
+  if (miracle) {
+    return [{
+      cardDefinitionId: "custom-blademiracle",
+      name: "試しの奇跡",
+      category: "MIRACLE",
+      form: "ATTACK",
+      element,
+      mpCost: 2,
+      attack: Math.min(power, MAX_BLADE_POWER),
+      hitRate: 100,
+      calamity: null,
+      effects: [],
+      imageId: null
+    }];
+  }
   return [
-    blade("custom-blade1", Math.min(power, MAX_BLADE_POWER), false),
+    {
+      ...blade("custom-blade1", Math.min(power, MAX_BLADE_POWER), false),
+      element
+    },
     ...(power > MAX_BLADE_POWER
       ? [blade("custom-blade2", power - MAX_BLADE_POWER, true)]
       : [])
@@ -126,7 +199,7 @@ function send(trial: Trial, command: TrialCommand): CommandResult {
 function openScene(
   engine: TrialEngine,
   card: CustomCard,
-  { pinch, hurts }: SceneSettings,
+  settings: SceneSettings,
   attempt: number
 ): Trial {
   const tried: CustomCard = {
@@ -137,7 +210,8 @@ function openScene(
     effects: card.effects ?? [],
     imageId: null
   };
-  const weapons = blades(card, hurts);
+  const { pinch } = settings;
+  const weapons = blades(card, settings);
   const { state } = engine.createMatch({
     matchId: "trial",
     seed: `trial-${attempt}`,
@@ -152,7 +226,7 @@ function openScene(
       customCards: [tried, ...weapons]
     }
   });
-  const active = card.category === "ARMOR" ? FOE : ME;
+  const active = defends(card) ? FOE : ME;
   const hands: Record<string, string[]> = {
     [ME]: [
       CARD_ID,
@@ -206,7 +280,7 @@ function openScene(
 }
 
 function useCard(trial: Trial, card: CustomCard): CommandResult {
-  if (card.category === "ARMOR") {
+  if (defends(card)) {
     const weapons = trial.state.players[FOE]!.hand.filter(
       ({ cardDefinitionId }) => cardDefinitionId.startsWith("custom-blade")
     );
@@ -218,14 +292,19 @@ function useCard(trial: Trial, card: CustomCard): CommandResult {
       targetPlayerId: ME
     });
   }
+  // A support miracle goes with a weapon, and a card that only cuts the cost
+  // of miracles with a miracle.
+  const support = card.category === "MIRACLE" && card.form === "SUPPORT";
+  const cutter = card.category === "GOODS" &&
+    card.specials?.includes("CUT_COST") === true;
   const use = (targetPlayerId: string): CommandResult => send(trial, {
     type: "DECLARE_ACTION",
     actorId: ME,
-    cardInstanceIds: [`${ME}-0`],
-    learnedMiracleIds: [],
+    cardInstanceIds: support ? [`${ME}-1`, `${ME}-0`] : [`${ME}-0`],
+    learnedMiracleIds: cutter ? [`${ME}-spring`] : [],
     targetPlayerId
   });
-  const attacks = card.category === "WEAPON" ||
+  const attacks = support || card.category === "WEAPON" ||
     (card.category === "MIRACLE" && card.form === "ATTACK");
   if (attacks) return use(FOE);
   // The rules decide whether the card has to be aimed at an enemy.
@@ -233,24 +312,31 @@ function useCard(trial: Trial, card: CustomCard): CommandResult {
   return onMyself.ok ? onMyself : use(FOE);
 }
 
-/** Nobody defends, except with the armor that is tried. */
-function answerAll(trial: Trial, card: CustomCard): boolean {
+/**
+ * Nobody defends, except with the card that is tried. Returns the lines to add
+ * to the result, or null when the scene cannot go on.
+ */
+function answerAll(trial: Trial, card: CustomCard): string[] | null {
+  const notes: string[] = [];
   for (let answers = 0; answers < MAX_ANSWERS; answers += 1) {
     const { phase, pendingAction } = trial.state;
     if (phase !== "REACTION_SELECTION" || pendingAction?.kind !== "ATTACK") {
-      return true;
+      return notes;
     }
     const { reactionId, targetPlayerId } = pendingAction.attack;
-    const defends = answers === 0 && card.category === "ARMOR";
-    const result = send(trial, {
+    const answer = (cards: string[]): boolean => send(trial, {
       type: "DECLARE_REACTION",
       actorId: targetPlayerId,
       reactionId,
-      defenseCardInstanceIds: defends ? [`${ME}-0`] : []
-    });
-    if (!result.ok) return false;
+      defenseCardInstanceIds: cards
+    }).ok;
+    if (answers === 0 && defends(card)) {
+      if (answer([`${ME}-0`])) continue;
+      notes.push("この攻撃には、このカードを使えない");
+    }
+    if (!answer([])) return null;
   }
-  return false;
+  return null;
 }
 
 /** What happens afterwards belongs to the turn and not to the card. */
@@ -318,13 +404,39 @@ function describe(events: readonly DomainEvent[], card: CustomCard): string[] {
           lines.push(`${nameOf(event.playerId)}：神器を1個授かった`);
         }
         break;
+      case "ATTACK_ELEMENT_FILTERED":
+        closeEffect();
+        lines.push("攻撃の属性がこし取られた");
+        break;
+      case "ATTACK_STOPPED":
+        closeEffect();
+        lines.push(`${nameOf(event.playerId)}：攻撃を止めた`);
+        break;
+      case "ATTACK_REDIRECTED":
+        closeEffect();
+        lines.push(`${nameOf(event.actorId)}：${
+          event.redirectType === "REFLECT" ? "はね返した" : "弾いた"
+        }（次の相手は${nameOf(event.targetPlayerId)}）`);
+        break;
+      case "HAND_REDRAWN":
+        closeEffect();
+        lines.push(`${nameOf(event.playerId)}：神器一新`);
+        break;
+      case "PHENOMENON_SELECTED":
+        closeEffect();
+        lines.push("超常現象が起こった");
+        break;
       case "PLAYER_ASCENDED":
         flush();
         openEffect = null;
         lines.push(`${nameOf(event.playerId)}：昇天した`);
         break;
       default:
-        if (isCustomEffectOutcome(event, [])) outcomes.push(event);
+        // The miracle that a card which only cuts the cost goes with.
+        if (
+          isCustomEffectOutcome(event, []) ||
+          (event.type === "RESOURCE_CHANGED" && event.reason === "MIRACLE")
+        ) outcomes.push(event);
     }
   }
   closeEffect();
@@ -353,14 +465,16 @@ export function runCardTrial(
   attempt = 1
 ): TrialResult {
   const kind = customCardKind(card);
-  const scenes = kind === "ARMOR" ? ARMOR_SCENES : SCENES;
+  const scenes = sceneSettings(kind, card);
   const scene = scenes.find(({ id }) => id === sceneId) ?? scenes[0]!;
   try {
     const trial = openScene(engine, card, scene, attempt);
-    if (!useCard(trial, card).ok || !answerAll(trial, card)) {
-      return { ok: false, message: FAILURE };
+    const notes = useCard(trial, card).ok ? answerAll(trial, card) : null;
+    if (notes === null) return { ok: false, message: FAILURE };
+    if (card.category === "GOODS" && card.specials?.includes("CUT_COST")) {
+      notes.push("覚えている奇跡を、MPを払わずに起こした");
     }
-    return { ok: true, lines: describe(trial.events, card) };
+    return { ok: true, lines: [...notes, ...describe(trial.events, card)] };
   } catch {
     // The rules refuse a broken card by throwing.
     return { ok: false, message: FAILURE };

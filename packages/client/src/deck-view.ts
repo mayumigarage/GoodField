@@ -185,7 +185,9 @@ export const DECK_ISSUE_TEXT: Readonly<Record<DeckPresetIssueCode, string>> = {
   CUSTOM_CALAMITY: "災いは一覧から選び直してください。",
   CUSTOM_ADDITIVE_EFFECTS:
     "追加攻撃の武器には命中率と災いを付けられません。",
-  CUSTOM_DEFENSE: `防御は1～${MAX_CUSTOM_CARD_POWER}の整数にしてください。`,
+  CUSTOM_DEFENSE:
+    `防御は1～${MAX_CUSTOM_CARD_POWER}の整数にしてください` +
+    "（止める・はね返すなどの部品がある防具は0も使えます）。",
   CUSTOM_HP:
     `HP回復は0か${MIN_CUSTOM_RECOVERY}～${MAX_CUSTOM_RECOVERY}の整数にしてください。`,
   CUSTOM_MP:

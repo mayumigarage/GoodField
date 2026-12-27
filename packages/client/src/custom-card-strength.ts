@@ -1,4 +1,7 @@
-import type { CustomCard } from "../../shared/src/custom-card.ts";
+import type {
+  CustomCard,
+  CustomCardSpecial
+} from "../../shared/src/custom-card.ts";
 import { MAX_CUSTOM_EFFECT_AMOUNT } from "../../shared/src/custom-effect.ts";
 import type {
   CustomEffect,
@@ -56,6 +59,61 @@ const BASE_VALUES = {
   TARGET_CALAMITIES: 1,
   SURVIVORS: ENEMIES + 1
 } as const;
+
+/*
+ * The coefficients of the specials are rough first guesses; change them here.
+ */
+/** How many times as much an attack with this special does. */
+const SPECIAL_ATTACK_RATES: Partial<Record<CustomCardSpecial, number>> = {
+  ATTACK_TWICE: 2,
+  DOUBLE_ATTACK: 2,
+  ATTACK_EVERY_ENEMY: ENEMIES
+};
+/** The points of the specials that do not depend on an attack. */
+const SPECIAL_POINTS: Partial<Record<CustomCardSpecial, number>> = {
+  CUT_COST: 5,
+  SET_ELEMENT: 3,
+  FILTER_ATTACK_ELEMENT: 4,
+  BLOCK_WEAPON: 6,
+  REFLECT_WEAPON: 9,
+  BOUNCE_WEAPON: 7,
+  BLOCK_MIRACLE: 6,
+  REFLECT_MIRACLE: 9,
+  BOUNCE_MIRACLE: 7,
+  REFLECT_ANYTHING: 16,
+  REDRAW_HAND: 3,
+  CALL_PHENOMENON: 10
+};
+/** The attack that a support miracle is assumed to help. */
+const HELPED_ATTACK = 8;
+const ABSORB_RATE = 0.8;
+const SELF_DAMAGE_RATE = 1;
+
+function specialPoints(card: CustomCard): number {
+  const specials = card.specials ?? [];
+  const rate = specials.reduce(
+    (result, special) => result * (SPECIAL_ATTACK_RATES[special] ?? 1),
+    1
+  );
+  const attacks = card.category === "WEAPON" ||
+    (card.category === "MIRACLE" && card.form === "ATTACK");
+  const power = attacks
+    ? card.attack
+    : card.category === "MIRACLE" && card.form === "SUPPORT"
+      ? HELPED_ATTACK
+      : 0;
+  const extra = (attacks ? basicPoints(card) : power) * (rate - 1);
+  const absorbed = specials.includes("ABSORB_HP")
+    ? power * rate * ABSORB_RATE
+    : 0;
+  const hurt = specials.includes("DEAL_SAME_DAMAGE")
+    ? power * rate * SELF_DAMAGE_RATE
+    : 0;
+  return specials.reduce(
+    (sum, special) => sum + (SPECIAL_POINTS[special] ?? 0),
+    extra + absorbed - hurt
+  );
+}
 
 function amountValue(amount: CustomEffectAmount): number {
   return amount.base === "FIXED"
@@ -145,6 +203,7 @@ function basicPoints(card: CustomCard): number {
 export function customCardStrength(card: CustomCard): CustomCardStrength {
   const points =
     basicPoints(card) +
+    specialPoints(card) +
     (card.effects ?? []).reduce((sum, effect) => sum + effectPoints(effect), 0) -
     (card.category === "MIRACLE" ? card.mpCost * MP_COST_POINTS : 0);
   // Adding zero turns a rounded -0 into 0.

@@ -1205,7 +1205,10 @@ test("T-071 the client keeps custom cards when a deck is imported and edited", (
   );
   assert.deepEqual(bad, {
     ok: false,
-    errors: ["自作カードの2番目：防御は1～30の整数にしてください。"]
+    errors: [[
+      "自作カードの2番目：防御は1～30の整数にしてください",
+      "（止める・はね返すなどの部品がある防具は0も使えます）。"
+    ].join("")]
   });
 });
 

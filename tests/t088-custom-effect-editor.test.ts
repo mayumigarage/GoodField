@@ -86,6 +86,10 @@ import type { DeckPreset } from "../packages/shared/src/deck-preset.ts";
 
 const ENGINE: TrialEngine = { createMatch, handleCommand };
 const KINDS = Object.keys(CUSTOM_KIND_LABELS) as CustomCardKind[];
+/** The kinds that can have assembled effects. */
+const EFFECT_KINDS = KINDS.filter((kind) =>
+  CUSTOM_EFFECT_WHENS_BY_CATEGORY[kind].length > 0
+);
 const EXAMPLES = CUSTOM_CARD_EXAMPLES.map(({ card }) => card);
 const PLAIN: CustomCard = {
   cardDefinitionId: "custom-plain",
@@ -130,7 +134,11 @@ function formOf(
   return {
     ...newCustomCardForm(kind, "custom-new"),
     name: "新しい札",
-    effects: [newEffectForm(kind)],
+    effects: EFFECT_KINDS.includes(kind) ? [newEffectForm(kind)] : [],
+    // These two forms of miracle consist of specials.
+    specials: kind === "DEFENSE_MIRACLE"
+      ? ["BLOCK_WEAPON"]
+      : kind === "SUPPORT_MIRACLE" ? ["DOUBLE_ATTACK"] : [],
     ...overrides
   };
 }
@@ -182,7 +190,7 @@ test("T-088 decks with effects and miracles lose nothing on any way", () => {
   }
   assert.match(
     renderDeckList({ decks: [deck], unreadableCount: 0, available: true }),
-    /自作カード11枚/u
+    /自作カード13枚/u
   );
 });
 
@@ -262,6 +270,7 @@ test("T-088 every offered choice makes a valid card", () => {
     for (const element of customCardElements(kind)) {
       assert.ok(checkCustomCardForm(formOf(kind, { element }), []).result);
     }
+    if (!EFFECT_KINDS.includes(kind)) continue;
     for (const [when] of effectChoices(newEffectForm(kind), kind).whens) {
       const base = { ...newEffectForm(kind), when };
       for (const [target] of effectChoices(base, kind).targets) {
@@ -498,15 +507,15 @@ test("T-088 the form has three labelled sections and no dead controls", () => {
 });
 
 test("T-088 the examples are valid, different and can be added together", () => {
-  assert.equal(EXAMPLES.length, 10);
+  assert.equal(EXAMPLES.length, 12);
   assert.deepEqual(checkCustomCards(EXAMPLES, 3).issues, []);
   assert.deepEqual(
     new Set(EXAMPLES.map(customCardKind)),
     new Set(KINDS)
   );
   // No two of them do the same things to the same people.
-  const characters = EXAMPLES.map(({ category, effects }) =>
-    JSON.stringify([category, effects?.map(({ when, target, actions }) =>
+  const characters = EXAMPLES.map(({ category, effects, specials }) =>
+    JSON.stringify([category, specials, effects?.map(({ when, target, actions }) =>
       [when, target, actions.map(({ kind }) => kind)]
     )])
   );
@@ -514,6 +523,7 @@ test("T-088 the examples are valid, different and can be added together", () => 
   let draft = newDeckDraft(STANDARD_DECK_PRESET, []);
   for (let round = 0; round < 2; round += 1) {
     for (const [index, example] of EXAMPLES.entries()) {
+      if (draft.customCards.length >= 20) break;
       const form = exampleCardForm(draft, example, `custom-e${round}x${index}`);
       const { result } = checkCustomCardForm(form, draft.customCards);
       assert.ok(result, example.name);
@@ -524,7 +534,7 @@ test("T-088 the examples are valid, different and can be added together", () => 
   assert.equal(validateDeckPreset(deckFromDraft(draft, "user-a")).ok, true);
   assert.equal(
     renderCustomCardExamples().match(/data-custom-example=/gu)?.length,
-    10
+    12
   );
 });
 
@@ -631,6 +641,7 @@ test("T-088 a trial tells what one use does", () => {
 test("T-088 every kind of effect can be tried in every scene", () => {
   for (const kind of KINDS) {
     const elements = customCardElements(kind);
+    if (!EFFECT_KINDS.includes(kind)) continue;
     for (const [when] of effectChoices(newEffectForm(kind), kind).whens) {
       const base = { ...newEffectForm(kind), when };
       for (const [target] of effectChoices(base, kind).targets) {

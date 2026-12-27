@@ -543,13 +543,10 @@ test("T-096 the editor keeps the specials of a loaded card", () => {
     assert.deepEqual(result, { card, weight: 3 });
     const html = renderCustomCardForm(form, false);
     assert.match(html, new RegExp(`value="${form.kind}" selected`, "u"));
-    if (card.category === "WEAPON") {
-      assert.doesNotMatch(html, /DEFENSE_MIRACLE|SUPPORT_MIRACLE/u);
-    }
   }
   assert.match(
     renderCustomCardForm(customCardForm(defenseMiracle, 1), false),
-    /この種類のカードには効果を付けられません/u
+    /この種類のカードには組み立てる効果を付けられません/u
   );
 });
 

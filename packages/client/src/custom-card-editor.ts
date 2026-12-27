@@ -6,12 +6,16 @@ import {
   checkCustomCards,
   CUSTOM_CARD_CALAMITIES,
   CUSTOM_CARD_HIT_RATES,
+  CUSTOM_CARD_SPECIAL_TEXTS,
+  CUSTOM_CARD_SPECIALS,
+  CUSTOM_CARD_SPECIALS_BY_KIND,
   CUSTOM_MIRACLE_MP_COST,
   customCardElements,
   customCardKind,
   customCardText,
   MAX_CUSTOM_CARD_NAME_LENGTH,
   MAX_CUSTOM_CARD_POWER,
+  MAX_CUSTOM_CARD_SPECIALS,
   MAX_CUSTOM_EQUIPMENT_PRICE,
   MAX_CUSTOM_GOODS_PRICE,
   MAX_CUSTOM_RECOVERY,
@@ -67,24 +71,16 @@ import {
 import { DECK_ISSUE_TEXT, escapeHtml } from "./deck-view.ts";
 
 const DEFAULT_WEIGHT = 5;
-type SpecialMiracleKind = "DEFENSE_MIRACLE" | "SUPPORT_MIRACLE";
-/** The kinds that can be made here. */
-export const CUSTOM_KIND_LABELS: Readonly<
-  Record<Exclude<CustomCardKind, SpecialMiracleKind>, string>
-> = {
+export const CUSTOM_KIND_LABELS: Readonly<Record<CustomCardKind, string>> = {
   WEAPON: "武器",
   ARMOR: "防具",
   GOODS: "雑貨",
   ATTACK_MIRACLE: "奇跡（攻撃型）",
-  EFFECT_MIRACLE: "奇跡（効果型）"
-};
-/** Also the kinds that only a loaded card has until specials can be edited. */
-const KIND_LABELS: Readonly<Record<CustomCardKind, string>> = {
-  ...CUSTOM_KIND_LABELS,
+  EFFECT_MIRACLE: "奇跡（効果型）",
   DEFENSE_MIRACLE: "奇跡（防御型）",
   SUPPORT_MIRACLE: "奇跡（補助型）"
 };
-const CUSTOM_KINDS = Object.keys(KIND_LABELS) as CustomCardKind[];
+const CUSTOM_KINDS = Object.keys(CUSTOM_KIND_LABELS) as CustomCardKind[];
 const CURE_LABELS: Readonly<Record<CustomGoods["cure"], string>> = {
   NONE: "なし",
   MILD: "風邪・熱病・霧・閃光を払う",
@@ -115,7 +111,6 @@ export type CustomCardForm = {
   mpCost: string;
   weight: string;
   effects: readonly EffectForm[];
-  /** Kept as loaded: there is no input for them yet. */
   specials: readonly CustomCardSpecial[];
   imageId: string | null;
 };
@@ -125,9 +120,12 @@ export type CustomCardField = Exclude<
   "cardDefinitionId" | "effects" | "specials" | "imageId"
 >;
 
+/** Where a problem that belongs to no single input is shown. */
+type CustomCardProblemPlace = CustomCardField | "effects" | "specials";
+
 export type CustomCardFormCheck = {
   /** The first problem of each field; `effects` is about the whole card. */
-  problems: ReadonlyMap<CustomCardField | "effects", string>;
+  problems: ReadonlyMap<CustomCardProblemPlace, string>;
   /** The problems of the assembled effects, by entry. */
   effectProblems: ReadonlyMap<EffectPath, EffectProblem[]>;
   /** Null while there are problems. */
@@ -137,8 +135,21 @@ export type CustomCardFormCheck = {
 };
 
 const ISSUE_FIELDS: Partial<
-  Record<CustomCardIssueCode, CustomCardField>
+  Record<CustomCardIssueCode, CustomCardProblemPlace>
 > = {
+  CUSTOM_SPECIALS_NOT_ARRAY: "specials",
+  CUSTOM_SPECIAL_COUNT: "specials",
+  CUSTOM_SPECIAL_UNKNOWN: "specials",
+  CUSTOM_SPECIAL_DUPLICATED: "specials",
+  CUSTOM_SPECIAL_CATEGORY: "specials",
+  CUSTOM_SPECIAL_REQUIRED: "specials",
+  CUSTOM_SPECIAL_CONFLICT: "specials",
+  CUSTOM_SPECIAL_COST_REDRAW: "specials",
+  CUSTOM_SPECIAL_HIT_RATE: "specials",
+  CUSTOM_SPECIAL_ELEMENT: "specials",
+  CUSTOM_SPECIAL_REFLECT_ANYTHING: "specials",
+  CUSTOM_SPECIAL_NO_DEFENSE_EFFECTS: "specials",
+  CUSTOM_SPECIAL_ALONE: "specials",
   CUSTOM_CATEGORY: "kind",
   CUSTOM_FORM: "kind",
   CUSTOM_NAME: "name",
@@ -317,7 +328,7 @@ export function checkCustomCardForm(
   otherCards: readonly CustomCard[]
 ): CustomCardFormCheck {
   const input = cardInput(form);
-  const problems = new Map<CustomCardField | "effects", string>();
+  const problems = new Map<CustomCardProblemPlace, string>();
   const checked = checkCustomCards(
     [...versionedCustomCards(otherCards, 3).customCards, input],
     3
@@ -476,7 +487,7 @@ export function renderKindFields(form: CustomCardForm): string {
       ? []
       : [[
           chosenElement,
-          `${ELEMENT_MARKS[chosenElement]}（${KIND_LABELS[kind]}では使えない）`
+          `${ELEMENT_MARKS[chosenElement]}（${CUSTOM_KIND_LABELS[kind]}では使えない）`
         ] as const]),
     ...elements.map(elementOption)
   ];
@@ -515,7 +526,14 @@ export function renderKindFields(form: CustomCardForm): string {
     WEAPON: attackFields,
     ATTACK_MIRACLE: attackFields,
     ARMOR: () => [
-      numberField(form, "defense", "防御", 1, MAX_CUSTOM_CARD_POWER)
+      numberField(
+        form,
+        "defense",
+        "防御",
+        0,
+        MAX_CUSTOM_CARD_POWER,
+        `1～${MAX_CUSTOM_CARD_POWER}。止める・はね返すなどの部品があれば0も可`
+      )
     ],
     GOODS: () => [
       numberField(form, "hp", "HP回復", 0, MAX_CUSTOM_RECOVERY, recovery),
@@ -525,8 +543,13 @@ export function renderKindFields(form: CustomCardForm): string {
     EFFECT_MIRACLE: () => [
       "<p>効果型の奇跡は、「効果」で組み立てた内容だけが働きます。</p>"
     ],
-    DEFENSE_MIRACLE: () => [],
-    SUPPORT_MIRACLE: () => []
+    DEFENSE_MIRACLE: () => [
+      "<p>防御型の奇跡は、「効果」で選んだ部品だけが働きます。</p>"
+    ],
+    SUPPORT_MIRACLE: () => [
+      "<p>補助型の奇跡は、武器と一緒に使います。" +
+        "「効果」で部品を1つ以上選んでください。</p>"
+    ]
   }[kind]();
   const { min, max } = CUSTOM_MIRACLE_MP_COST;
   return `
@@ -570,10 +593,50 @@ function takesEffects(kind: CustomCardKind): boolean {
   return CUSTOM_EFFECT_WHENS_BY_CATEGORY[kind].length > 0;
 }
 
-function renderFormEffects({ effects, kind }: CustomCardForm): string {
-  return effects.length === 0 && !takesEffects(kind)
-    ? "<p>この種類のカードには効果を付けられません。</p>"
-    : renderEffectForms(effects, kind);
+function specialLabel(special: CustomCardSpecial): string {
+  return special === "SET_ELEMENT"
+    ? "攻撃全体をこの武器の属性に染める"
+    : CUSTOM_CARD_SPECIAL_TEXTS[special].replaceAll(" / ", "");
+}
+
+/**
+ * The effects of standard cards that can be picked for this kind. Picks that
+ * do not fit, made for another kind, stay visible so that they can be removed.
+ */
+function renderSpecials({ kind, specials }: CustomCardForm): string {
+  const offered = CUSTOM_CARD_SPECIALS_BY_KIND[kind];
+  const shown = CUSTOM_CARD_SPECIALS.filter((special) =>
+    offered.includes(special) || specials.includes(special)
+  );
+  const full = specials.length >= MAX_CUSTOM_CARD_SPECIALS;
+  return `
+    ${shown.length === 0 ? "" : `
+      <fieldset class="gf-custom-specials">
+        <legend>標準カードの特別な効果（${specials.length} / ${
+          MAX_CUSTOM_CARD_SPECIALS
+        }）</legend>
+        ${shown.map((special) => {
+          const chosen = specials.includes(special);
+          return `<label><input type="checkbox"
+              id="custom-special-${special}"
+              data-custom-special="${special}"${chosen ? " checked" : ""}${
+                full && !chosen ? " disabled" : ""
+              }>${specialLabel(special)}${
+                offered.includes(special) ? "" : "（この種類では使えない）"
+              }</label>`;
+        }).join("")}
+      </fieldset>`}
+    <p class="gf-deck-error" role="status"
+      data-custom-error="specials"></p>
+  `;
+}
+
+function renderFormEffects(form: CustomCardForm): string {
+  const { effects, kind } = form;
+  return renderSpecials(form) +
+    (effects.length === 0 && !takesEffects(kind)
+      ? "<p>この種類のカードには組み立てる効果を付けられません。</p>"
+      : renderEffectForms(effects, kind));
 }
 
 type SectionId = "basic" | "effects" | "art";
@@ -583,8 +646,8 @@ const SECTIONS: ReadonlyArray<readonly [SectionId, string]> = [
   ["art", "絵"]
 ];
 
-function sceneOptions(kind: CustomCardKind): string {
-  return trialScenes(kind).map(({ id, label }) =>
+function sceneOptions(kind: CustomCardKind, card: CustomCard | null): string {
+  return trialScenes(kind, card).map(({ id, label }) =>
     `<option value="${id}">${label}</option>`
   ).join("");
 }
@@ -627,11 +690,9 @@ export function renderCustomCardForm(
                 form,
                 "kind",
                 "種類",
-                CUSTOM_KINDS
-                  .filter((kind) =>
-                    kind in CUSTOM_KIND_LABELS || kind === form.kind
-                  )
-                  .map((kind) => [kind, KIND_LABELS[kind]] as const)
+                CUSTOM_KINDS.map((kind) =>
+                  [kind, CUSTOM_KIND_LABELS[kind]] as const
+                )
               )}
               <p class="gf-custom-note" role="status" data-custom-kind-note></p>
               <div class="gf-custom-fields" data-custom-kind-fields>${
@@ -663,7 +724,7 @@ export function renderCustomCardForm(
             <p>敵2人との固定の場面で1回使います。敵は応答しません。</p>
             <div class="gf-custom-trial">
               <select aria-label="試す場面" data-custom-trial-scene>${
-                sceneOptions(form.kind)
+                sceneOptions(form.kind, null)
               }</select>
               <button type="button" data-custom-trial-run>1回使ってみる</button>
             </div>
@@ -695,11 +756,12 @@ export function kindChangeNote(
   const places = [
     ...(check.problems.has("element") ? ["「基本」の属性"] : []),
     ...(check.problems.has("price") ? ["「基本」の価格"] : []),
+    ...(check.problems.has("specials") ? ["「効果」の特別な効果"] : []),
     ...effects
   ];
   return places.length === 0
     ? ""
-    : `${KIND_LABELS[form.kind]}に変えたため、直す所があります：` +
+    : `${CUSTOM_KIND_LABELS[form.kind]}に変えたため、直す所があります：` +
         `${places.join("、")}。入力した内容は消えていません。`;
 }
 
@@ -721,6 +783,7 @@ export function openCustomCardDialog(
   let closeWarned = false;
   let shownPreview = "";
   let shownArt = "";
+  let shownScenes = "";
   let lastPreview: CustomCard | null = null;
   let trialNumber = 0;
   /** What the shown trial result belongs to. */
@@ -764,14 +827,16 @@ export function openCustomCardDialog(
     const check = checkCustomCardForm(form, otherCards);
     const { problems, preview } = check;
     const isShown = (field: string): boolean =>
-      submitted || kindChanged || touched.has(field) || field === "effects";
+      submitted || kindChanged || touched.has(field) || field === "effects" ||
+      // A pick that does not work with the rest is said at once.
+      (field === "specials" && form.specials.length > 0);
     for (const error of dialog.querySelectorAll<HTMLElement>(
       "[data-custom-error]"
     )) {
       const field = error.dataset.customError ?? "";
       // An untouched new form is not wrong yet.
       const text = isShown(field)
-        ? problems.get(field as CustomCardField | "effects") ?? ""
+        ? problems.get(field as CustomCardProblemPlace) ?? ""
         : "";
       setText(error, text);
       setInvalid(control(field), text !== "");
@@ -792,9 +857,10 @@ export function openCustomCardDialog(
     }
     const marks: Readonly<Record<SectionId, boolean>> = {
       basic: [...problems.keys()].some((field) =>
-        field !== "effects" && isShown(field)
+        field !== "effects" && field !== "specials" && isShown(field)
       ),
-      effects: check.effectProblems.size > 0,
+      effects: check.effectProblems.size > 0 ||
+        (problems.has("specials") && isShown("specials")),
       art: false
     };
     for (const [id] of SECTIONS) {
@@ -825,6 +891,16 @@ export function openCustomCardDialog(
       shownArt = artHtml;
       find("[data-custom-image-art]").innerHTML = artHtml;
     }
+    const scenes = sceneOptions(form.kind, preview);
+    if (scenes !== shownScenes) {
+      shownScenes = scenes;
+      const select = find<HTMLSelectElement>("[data-custom-trial-scene]");
+      const chosen = select.value;
+      select.innerHTML = scenes;
+      if (trialScenes(form.kind, preview).some(({ id }) => id === chosen)) {
+        select.value = chosen;
+      }
+    }
     find<HTMLButtonElement>("[data-custom-trial-run]").disabled =
       preview === null;
     if (triedCard !== "" && triedCard !== JSON.stringify(preview)) {
@@ -854,7 +930,6 @@ export function openCustomCardDialog(
     form = { ...form, kind };
     kindChanged = true;
     find("[data-custom-kind-fields]").innerHTML = renderKindFields(form);
-    find("[data-custom-trial-scene]").innerHTML = sceneOptions(kind);
     renderEffects();
   };
 
@@ -877,6 +952,19 @@ export function openCustomCardDialog(
       };
       if (element instanceof HTMLSelectElement) renderEffects(`#${element.id}`);
       else refresh();
+      return;
+    }
+    const { customSpecial } = element.dataset;
+    if (customSpecial !== undefined && element instanceof HTMLInputElement) {
+      form = {
+        ...form,
+        specials: CUSTOM_CARD_SPECIALS.filter((special) =>
+          special === customSpecial
+            ? element.checked
+            : form.specials.includes(special)
+        )
+      };
+      renderEffects(`#${element.id}`);
       return;
     }
     if (customField === undefined) return;
@@ -1023,7 +1111,7 @@ export function openCustomCardDialog(
     submitted = true;
     refresh();
     const [field] = [...check.problems.keys()].filter((key) =>
-      key !== "effects"
+      key !== "effects" && key !== "specials"
     );
     if (field !== undefined) {
       showSection("basic");
@@ -1032,6 +1120,7 @@ export function openCustomCardDialog(
     }
     showSection("effects");
     dialog.querySelector<HTMLElement>(
+      (check.problems.has("specials") ? "[data-custom-special], " : "") +
       '[data-custom-effects] [aria-invalid="true"], ' +
         '[data-effect-command="ADD_EFFECT"]'
     )?.focus();
@@ -1052,7 +1141,7 @@ export function renderCustomCardExamples(): string {
               ${renderCustomCardArt(card, "gf-custom-examples__art")}
               <span>
                 <strong>${escapeHtml(card.name)}</strong>
-                ${KIND_LABELS[customCardKind(card)]}・${escapeHtml(note)}
+                ${CUSTOM_KIND_LABELS[customCardKind(card)]}・${escapeHtml(note)}
                 <small>${escapeHtml(customCardText(card).effect)}</small>
               </span>
             </button>

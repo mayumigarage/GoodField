@@ -244,5 +244,33 @@ export const CUSTOM_CARD_EXAMPLES: readonly CustomCardExample[] = [
       ],
       imageId: null
     }
+  },
+  {
+    note: "武器も奇跡も退ける防御の奇跡",
+    card: {
+      cardDefinitionId: "custom-example11",
+      name: "水鏡の結界",
+      category: "MIRACLE",
+      element: "PHYSICAL",
+      mpCost: 7,
+      form: "DEFENSE",
+      specials: ["REFLECT_WEAPON", "BLOCK_MIRACLE"],
+      effects: [],
+      imageId: null
+    }
+  },
+  {
+    note: "一緒に使う武器を強くする奇跡",
+    card: {
+      cardDefinitionId: "custom-example12",
+      name: "猛りの号令",
+      category: "MIRACLE",
+      element: "PHYSICAL",
+      mpCost: 8,
+      form: "SUPPORT",
+      specials: ["DOUBLE_ATTACK"],
+      effects: [],
+      imageId: null
+    }
   }
 ];
