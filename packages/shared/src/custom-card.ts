@@ -11,6 +11,17 @@ import {
   STANDARD_CARD_DEFINITIONS
 } from "./cards.ts";
 import {
+  checkCustomEffects,
+  CUSTOM_CALAMITY_NAMES,
+  CUSTOM_EFFECT_CALAMITIES,
+  customEffectText
+} from "./custom-effect.ts";
+import type {
+  CustomEffect,
+  CustomEffectIssue,
+  CustomEffectIssueCode
+} from "./custom-effect.ts";
+import {
   displayNameKey,
   hasUnknownKeys,
   isDisplayName,
@@ -28,16 +39,7 @@ export const MIN_CUSTOM_RECOVERY = 5;
 export const MAX_CUSTOM_RECOVERY = 20;
 export const CUSTOM_CARD_HIT_RATES = [25, 50, 75, 100] as const;
 export const CUSTOM_CARD_CURES = ["NONE", "MILD", "ALL"] as const;
-export const CUSTOM_CARD_CALAMITIES = [
-  "COLD",
-  "FEVER",
-  "HELL_SICKNESS",
-  "HEAVEN_SICKNESS",
-  "FOG",
-  "FLASH",
-  "DREAM",
-  "DARK_CLOUD"
-] as const satisfies readonly Calamity[];
+export const CUSTOM_CARD_CALAMITIES = CUSTOM_EFFECT_CALAMITIES;
 /**
  * The elements each category can have. As in the standard catalog, no dark
  * card has a defense value and every goods card is physical.
@@ -59,6 +61,10 @@ type CustomCardOf<C extends CustomCardCategory, Fields> = {
   category: C;
   element: (typeof CUSTOM_CARD_ELEMENTS)[C][number];
   price: number;
+  /** Required in a schemaVersion 3 deck and absent from a version 2 one. */
+  effects?: CustomEffect[];
+  /** Like `effects`. Images cannot be attached yet. */
+  imageId?: null;
 } & Fields;
 
 export type CustomWeapon = CustomCardOf<"WEAPON", {
@@ -103,14 +109,22 @@ export type CustomCardIssueCode =
   | "CUSTOM_HP"
   | "CUSTOM_MP"
   | "CUSTOM_CURE"
-  | "CUSTOM_NO_EFFECT";
+  | "CUSTOM_NO_EFFECT"
+  | "CUSTOM_IMAGE_ID"
+  | CustomEffectIssueCode;
 
-/** `index` is the position in `customCards`. */
+/**
+ * `index` is the position in `customCards`; the other indexes are those of an
+ * effect issue.
+ */
 export type CustomCardIssue = {
   code: CustomCardIssueCode;
   message: string;
   index?: number;
-};
+} & Pick<CustomEffectIssue, "effectIndex" | "conditionIndex" | "actionIndex">;
+
+/** The deck schema versions that can define custom cards. */
+export type CustomCardsSchemaVersion = 2 | 3;
 
 export type CustomCardsCheck = {
   issues: CustomCardIssue[];
@@ -132,6 +146,7 @@ const FIELD_KEYS: Readonly<Record<CustomCardCategory, readonly string[]>> = {
   ARMOR: [...BASE_KEYS, "defense"],
   GOODS: [...BASE_KEYS, "hp", "mp", "cure"]
 };
+const EFFECT_FIELD_KEYS = ["effects", "imageId"] as const;
 
 const TEXTS: CardTextCatalog = JA_CARD_TEXT;
 
@@ -219,7 +234,8 @@ function checkArmor(
 
 function checkGoods(
   value: Record<string, unknown>,
-  report: Report
+  report: Report,
+  hasEffects: boolean
 ): Pick<CustomGoods, "hp" | "mp" | "cure"> | null {
   const hp = ownValue(value, "hp");
   const mp = ownValue(value, "mp");
@@ -232,7 +248,7 @@ function checkGoods(
     report("CUSTOM_CURE", ".cure must be NONE, MILD or ALL");
   }
   if (!isRecovery(hp) || !isRecovery(mp) || cure === undefined) return null;
-  if (hp === 0 && mp === 0 && cure === "NONE") {
+  if (hp === 0 && mp === 0 && cure === "NONE" && !hasEffects) {
     report("CUSTOM_NO_EFFECT", " must have at least one effect");
     return null;
   }
@@ -240,7 +256,10 @@ function checkGoods(
 }
 
 /** Validates the untrusted `customCards` of a deck and copies its cards. */
-export function checkCustomCards(value: unknown): CustomCardsCheck {
+export function checkCustomCards(
+  value: unknown,
+  schemaVersion: CustomCardsSchemaVersion = 2
+): CustomCardsCheck {
   const issues: CustomCardIssue[] = [];
   const cards: CustomCard[] = [];
   const categories = new Map<string, CustomCardCategory | null>();
@@ -313,7 +332,11 @@ export function checkCustomCards(value: unknown): CustomCardsCheck {
       report("CUSTOM_CATEGORY", ".category must be WEAPON, ARMOR or GOODS");
       continue;
     }
-    if (hasUnknownKeys(entry, FIELD_KEYS[category])) {
+    const allowedKeys =
+      schemaVersion === 3
+        ? [...FIELD_KEYS[category], ...EFFECT_FIELD_KEYS]
+        : FIELD_KEYS[category];
+    if (hasUnknownKeys(entry, allowedKeys)) {
       report("CUSTOM_UNKNOWN_FIELDS", " has unknown fields");
     }
     const elements: readonly Element[] = CUSTOM_CARD_ELEMENTS[category];
@@ -332,12 +355,33 @@ export function checkCustomCards(value: unknown): CustomCardsCheck {
         `.price must be an integer from 1 to ${maximumPrice}`
       );
     }
+    let effectFields: { effects: CustomEffect[]; imageId: null } | null = null;
+    let hasEffects = false;
+    if (schemaVersion === 3) {
+      const effectsValue = ownValue(entry, "effects");
+      // Broken effects are reported as such, not also as a missing effect.
+      hasEffects = Array.isArray(effectsValue) && effectsValue.length > 0;
+      const checked = checkCustomEffects(effectsValue, category);
+      for (const { message, ...issue } of checked.issues) {
+        issues.push({
+          ...issue,
+          message: `customCards[${index}].${message}`,
+          index
+        });
+      }
+      if (ownValue(entry, "imageId") !== null) {
+        report("CUSTOM_IMAGE_ID", ".imageId must be null");
+      }
+      if (checked.effects) {
+        effectFields = { effects: checked.effects, imageId: null };
+      }
+    }
     const fields =
       category === "WEAPON"
         ? checkWeapon(entry, report)
         : category === "ARMOR"
           ? checkArmor(entry, report)
-          : checkGoods(entry, report);
+          : checkGoods(entry, report, hasEffects);
     if (fields !== null && issues.length === issueCountBefore) {
       cards.push({
         cardDefinitionId,
@@ -345,7 +389,8 @@ export function checkCustomCards(value: unknown): CustomCardsCheck {
         category,
         element,
         price,
-        ...fields
+        ...fields,
+        ...effectFields
       } as CustomCard);
     }
   }
@@ -394,20 +439,12 @@ export function customCardDefinition(card: CustomCard): CardDefinition {
     nameTextKey: `card.${card.cardDefinitionId}.name`,
     effectTextKey: `card.${card.cardDefinitionId}.effect`,
     price: card.price,
-    instructions: customCardInstructions(card)
+    instructions: customCardInstructions(card),
+    ...(card.effects?.length
+      ? { effects: structuredClone(card.effects) }
+      : {})
   };
 }
-
-const CALAMITY_NAMES: Readonly<Record<Calamity, string>> = {
-  COLD: "風邪",
-  FEVER: "熱病",
-  HELL_SICKNESS: "地獄病",
-  HEAVEN_SICKNESS: "天国病",
-  FOG: "霧",
-  FLASH: "閃光",
-  DREAM: "夢",
-  DARK_CLOUD: "暗雲"
-};
 
 /**
  * The texts of a custom card. The effect is always generated, in the wording
@@ -423,7 +460,7 @@ export function customCardText(
       case "HIT_RATE":
         return `命中${instruction.percent}%`;
       case "ADD_CALAMITY":
-        return `ダメージで${CALAMITY_NAMES[instruction.calamity]}`;
+        return `ダメージで${CUSTOM_CALAMITY_NAMES[instruction.calamity]}`;
       case "DEFENSE":
         return `守${instruction.amount}`;
       case "BOOST_HP":
@@ -438,6 +475,7 @@ export function customCardText(
         throw new Error(`Custom cards have no ${instruction.kind} effect`);
     }
   });
+  parts.push(...(card.effects ?? []).map(customEffectText));
   return { name: card.name, effect: parts.join(" / ") };
 }
 

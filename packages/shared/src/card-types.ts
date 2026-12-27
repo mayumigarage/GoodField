@@ -1,3 +1,5 @@
+import type { CustomEffect } from "./custom-effect.ts";
+
 export type CardCategory =
   | "TRADE"
   | "WEAPON"
@@ -99,6 +101,8 @@ export type CardDefinition = {
   actionName?: string;
   actionWeight?: number;
   instructions: EffectInstruction[];
+  /** The assembled effects of a custom card; absent when there are none. */
+  effects?: CustomEffect[];
 };
 
 export type CardTextCatalog = Record<

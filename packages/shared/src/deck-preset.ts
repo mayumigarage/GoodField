@@ -28,6 +28,8 @@ import type { WeightedCandidate } from "./rng.ts";
 export const DECK_PRESET_SCHEMA_VERSION = 1;
 /** A deck that also defines custom cards. */
 export const CUSTOM_DECK_PRESET_SCHEMA_VERSION = 2;
+/** A deck whose custom cards can have assembled effects. */
+export const EFFECT_DECK_PRESET_SCHEMA_VERSION = 3;
 export const STANDARD_DECK_PRESET_ID = "official-standard";
 export const MAX_DECK_NAME_LENGTH = 20;
 export const MAX_DECK_DESCRIPTION_LENGTH = 100;
@@ -64,7 +66,9 @@ export type StandardCardsDeckPreset = DeckPresetBase & {
 };
 
 export type CustomCardsDeckPreset = DeckPresetBase & {
-  schemaVersion: typeof CUSTOM_DECK_PRESET_SCHEMA_VERSION;
+  schemaVersion:
+    | typeof CUSTOM_DECK_PRESET_SCHEMA_VERSION
+    | typeof EFFECT_DECK_PRESET_SCHEMA_VERSION;
   /** Cards missing from `cards` are drafts that are never granted. */
   customCards: CustomCard[];
 };
@@ -279,14 +283,19 @@ function checkDeckPreset(
     return { ok: false, issues };
   }
   const schemaVersion = ownValue(value, "schemaVersion");
-  const hasCustomCards = schemaVersion === CUSTOM_DECK_PRESET_SCHEMA_VERSION;
+  const customVersion =
+    schemaVersion === CUSTOM_DECK_PRESET_SCHEMA_VERSION ||
+    schemaVersion === EFFECT_DECK_PRESET_SCHEMA_VERSION
+      ? schemaVersion
+      : null;
+  const hasCustomCards = customVersion !== null;
   if (hasUnknownKeys(value, hasCustomCards ? CUSTOM_PRESET_KEYS : PRESET_KEYS)) {
     report("UNKNOWN_FIELDS", "deck preset has unknown fields");
   }
   if (schemaVersion !== DECK_PRESET_SCHEMA_VERSION && !hasCustomCards) {
     report(
       "SCHEMA_VERSION",
-      `schemaVersion must be ${DECK_PRESET_SCHEMA_VERSION} or ${CUSTOM_DECK_PRESET_SCHEMA_VERSION}`
+      `schemaVersion must be ${DECK_PRESET_SCHEMA_VERSION}, ${CUSTOM_DECK_PRESET_SCHEMA_VERSION} or ${EFFECT_DECK_PRESET_SCHEMA_VERSION}`
     );
   }
   const presetId = ownValue(value, "presetId");
@@ -322,7 +331,7 @@ function checkDeckPreset(
     );
   }
   const custom = hasCustomCards
-    ? checkCustomCards(ownValue(value, "customCards"))
+    ? checkCustomCards(ownValue(value, "customCards"), customVersion)
     : null;
   if (custom) issues.push(...custom.issues);
   const cards = validateCards(
@@ -340,9 +349,9 @@ function checkDeckPreset(
   };
   return {
     ok: true,
-    preset: custom
+    preset: custom && customVersion !== null
       ? {
-          schemaVersion: CUSTOM_DECK_PRESET_SCHEMA_VERSION,
+          schemaVersion: customVersion,
           ...contents,
           customCards: sortedCards(custom.cards)
         }
@@ -424,10 +433,11 @@ export function resolveDeckSelection(value: unknown): DeckPresetValidation {
     : { ok: false, errors: ["deck presetId is not an official deck"] };
 }
 
-function customCardsOf(deck: DeckPreset): readonly CustomCard[] {
-  return deck.schemaVersion === CUSTOM_DECK_PRESET_SCHEMA_VERSION
-    ? deck.customCards
-    : [];
+/** The custom cards of a deck of any schema version. */
+export function customCardsOf(deck: DeckPreset): readonly CustomCard[] {
+  return deck.schemaVersion === DECK_PRESET_SCHEMA_VERSION
+    ? []
+    : deck.customCards;
 }
 
 /** The definition of a card in a match that uses this deck. */
@@ -450,7 +460,7 @@ export function grantableCustomCards(
   );
   const customCards = customCardsOf(deck)
     .filter(({ cardDefinitionId }) => grantableIds.has(cardDefinitionId))
-    .map((card) => ({ ...card }));
+    .map((card) => structuredClone(card));
   return customCards.length > 0 ? { customCards } : {};
 }
 

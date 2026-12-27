@@ -190,7 +190,7 @@ test("T-066 rejects malformed preset fields", () => {
     /unknown fields/u
   );
   rejectedBecause(Object.create(preset()), /schemaVersion/u);
-  for (const schemaVersion of [0, 3, "1", null]) {
+  for (const schemaVersion of [0, 4, "1", null]) {
     rejectedBecause({ ...preset(), schemaVersion }, /schemaVersion/u);
   }
   for (const presetId of [

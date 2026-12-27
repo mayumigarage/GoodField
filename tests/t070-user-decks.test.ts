@@ -429,7 +429,7 @@ test("T-070 damaged storage never breaks loading", () => {
     assert.deepEqual(loadUserDecks(memoryStorage(text)).decks, []);
   }
   const good = userDeck();
-  const newer = { schemaVersion: 3, presetId: "user-newer" };
+  const newer = { schemaVersion: 4, presetId: "user-newer" };
   const storage = memoryStorage(JSON.stringify([
     null,
     1,
@@ -544,7 +544,7 @@ test("T-070 bad imports are refused with Japanese reasons", () => {
   }
   assert.equal(({} as Record<string, unknown>).polluted, undefined);
   assert.deepEqual(
-    errorsOf(json.replace('"schemaVersion":1', '"schemaVersion":3,"x":1')),
+    errorsOf(json.replace('"schemaVersion":1', '"schemaVersion":4,"x":1')),
     ["このデッキの形式には対応していません。"]
   );
   const many = errorsOf(JSON.stringify({
