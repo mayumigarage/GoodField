@@ -5156,12 +5156,14 @@ function handleDeclareAction(
     !startAttackSeriesStep(context, plan, 0, 1) &&
     !startAttackFinishedEffects(context, plan)
   ) {
+    // Only attacks on oneself get here; they can use up a 太陽のお守り.
+    const resolved = context.state.pendingAction;
     completeAttack(
       context,
       command.actorId,
       plan.attackerGrantCount,
       {},
-      {},
+      resolved?.kind === "ATTACK" ? resolved.revivalGrantCounts : {},
       plan.completion
     );
   }
