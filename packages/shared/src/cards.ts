@@ -1,12 +1,16 @@
 import type {
+  Calamity,
   CardDefinition,
   CardTextCatalog,
-  EffectInstruction
+  EffectInstruction,
+  Element,
+  SpecialEffectOperation
 } from "./card-types.ts";
 import {
   STANDARD_CARD_DEFINITIONS
 } from "./card-catalog.generated.ts";
 import { JA_CARD_TEXT } from "./card-text.ja.generated.ts";
+import type { AttackKind } from "./model.ts";
 
 export { JA_CARD_TEXT, STANDARD_CARD_DEFINITIONS };
 
@@ -53,6 +57,45 @@ export function instructionsOfKind<K extends EffectInstruction["kind"]>(
     (instruction): instruction is Extract<EffectInstruction, { kind: K }> =>
       instruction.kind === kind
   );
+}
+
+export function hasSpecialEffect(
+  definition: CardDefinition,
+  operation: SpecialEffectOperation
+): boolean {
+  return instructionsOfKind(definition, "SPECIAL").some(
+    (instruction) => instruction.operation === operation
+  );
+}
+
+/** Diseases from light to grave. A player has at most one of them. */
+export const DISEASE_ORDER: readonly Calamity[] = [
+  "COLD",
+  "FEVER",
+  "HELL_SICKNESS",
+  "HEAVEN_SICKNESS"
+];
+
+/** How a card answers an attack other than by its defense. */
+export type ReactionEffect = "BLOCK" | "REFLECT" | "BOUNCE";
+
+export function reactionEffectFor(
+  definition: CardDefinition,
+  attackKind: AttackKind,
+  attackElement: Element
+): ReactionEffect | null {
+  if (hasSpecialEffect(definition, "REFLECT_ANYTHING")) return "REFLECT";
+  if (attackKind === "WEAPON" && attackElement === "PHYSICAL") {
+    if (hasSpecialEffect(definition, "BLOCK_WEAPON")) return "BLOCK";
+    if (hasSpecialEffect(definition, "REFLECT_WEAPON")) return "REFLECT";
+    if (hasSpecialEffect(definition, "BOUNCE_WEAPON")) return "BOUNCE";
+  }
+  if (attackKind === "MIRACLE") {
+    if (hasSpecialEffect(definition, "BLOCK_MIRACLE")) return "BLOCK";
+    if (hasSpecialEffect(definition, "REFLECT_MIRACLE")) return "REFLECT";
+    if (hasSpecialEffect(definition, "BOUNCE_MIRACLE")) return "BOUNCE";
+  }
+  return null;
 }
 
 /**

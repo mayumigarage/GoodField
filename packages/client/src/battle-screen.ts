@@ -20,10 +20,12 @@ import {
   FAST_FORWARD_RATE,
   offersFastForward,
   presentationElapsedMs,
+  presentationForDrawing,
   toggleFastForward,
   isPresentationSettled,
   presentationStepsForEvent,
-  tradePresentationStage
+  tradePresentationStage,
+  viewAtPresentation
 } from "./presentation-queue.ts";
 import type {
   PresentationQueueState,
@@ -3358,12 +3360,22 @@ function controlsPrompt(
   { mode }: UiInteractionState,
   presentation: PresentationQueueState | null
 ): string {
+  // What to choose is asked once everything before it has been shown.
+  if (
+    presentation?.shownBoard &&
+    (mode === "COMPOSING_ACTION" || mode === "CHOOSING_TARGET")
+  ) {
+    return UI_MODE_LABELS.RESOLVING;
+  }
   if (view.pendingAttack?.customEffect) {
     if (mode === "COMPOSING_REACTION") return "応答を選んでください";
     if (!presentation?.activeStep) return waitingText(view);
   }
   return UI_MODE_LABELS[mode];
 }
+
+/** How long a command response waits for the events it follows from. */
+export const RESPONSE_HOLD_MS = 1_500;
 
 export function renderBattleScreen(
   view: GameViewState,
@@ -3374,8 +3386,24 @@ export function renderBattleScreen(
   hoveredCardDefinitionId: string | null = null,
   showCastMiracles = false
 ): string {
-  const renderedUi = advanceUiClock(ui, view, nowMs);
-  const visiblePresentation = presentation;
+  const visiblePresentation =
+    presentation && presentationForDrawing(presentation);
+  const shownView = viewAtPresentation(view, visiblePresentation);
+  const holdsResult = presentationHoldsResult(visiblePresentation);
+  const selfPlayer = playerById(shownView, view.self?.playerId ?? null);
+  const clockedUi = advanceUiClock(ui, view, nowMs);
+  // The end of the match, or of the viewer, is not told before it is shown.
+  const endIsAhead =
+    clockedUi.mode === "MATCH_RESULT"
+      ? holdsResult
+      : clockedUi.mode === "SPECTATING" && selfPlayer?.alive === true;
+  const renderedUi: UiInteractionState = endIsAhead
+    ? {
+        ...clockedUi,
+        mode: selfPlayer?.alive ? "RESOLVING" : "SPECTATING",
+        interactionLocked: true
+      }
+    : clockedUi;
   const presentationIsPlaying =
     visiblePresentation?.activeStep !== null &&
     visiblePresentation?.activeStep !== undefined;
@@ -3393,13 +3421,18 @@ export function renderBattleScreen(
       ? { ...presentationLockedUi, interactionLocked: true }
       : presentationLockedUi;
   const heldTurnPlayerId = presentationTurnPlayerId(visiblePresentation);
-  const presentedExchange = presentationExchange(visiblePresentation);
-  const presentedPayment = heldTradePayment(visiblePresentation);
+  // Without a board of the step on screen, as after a reconnect, only these
+  // values are held back from the latest view.
+  const heldFromLatest = visiblePresentation?.shownBoard
+    ? null
+    : visiblePresentation;
+  const presentedExchange = presentationExchange(heldFromLatest);
+  const presentedPayment = heldTradePayment(heldFromLatest);
   const turnHeldView =
     heldTurnPlayerId === null
-      ? view
+      ? shownView
       : {
-          ...view,
+          ...shownView,
           activePlayerId: heldTurnPlayerId,
           actingPlayerId: heldTurnPlayerId
         };
@@ -3426,7 +3459,7 @@ export function renderBattleScreen(
         )
       }
     : exchangeHeldView;
-  const heldMoney = heldMoneyDeltas(visiblePresentation);
+  const heldMoney = heldMoneyDeltas(heldFromLatest);
   const displayedView =
     heldMoney.size > 0
       ? {
@@ -3469,7 +3502,6 @@ export function renderBattleScreen(
   ]);
   const miracles = view.self?.learnedMiracles ?? [];
   const preview = actionPreview(displayedUi, view);
-  const selfPlayer = playerById(view, view.self?.playerId ?? null);
   const viewerRole =
     view.self === null
       ? "SPECTATOR"
@@ -3495,7 +3527,7 @@ export function renderBattleScreen(
         ? []
         : hasLocalActionSelection || tradeDraft
           ? displayedUi.selectedTargetIds
-          : view.targetPlayerIds;
+          : displayedView.targetPlayerIds;
   const guardianIntro = presentationGuardianAssigned(visiblePresentation);
   const playerMarkup = [...displayedView.players]
     .sort(
@@ -3556,7 +3588,7 @@ export function renderBattleScreen(
     <div class="gf-header__identity">
       <span class="gf-header__mode">${modeName}</span>
       <strong class="gf-header__gf" aria-live="polite">
-        G.F.${view.gfCount}${
+        G.F.${displayedView.gfCount}${
           displayedEndTimeAt === null
             ? ""
             : ` <span aria-hidden="true">/${displayedEndTimeAt}</span>`
@@ -3576,8 +3608,8 @@ export function renderBattleScreen(
     >▣&nbsp; 教典</a>
   </header>
 
-  ${renderPresentationRegion(view, visiblePresentation, nowMs)}
-  ${renderFastForward(visiblePresentation)}
+  ${renderPresentationRegion(displayedView, visiblePresentation, nowMs)}
+  ${renderFastForward(presentation)}
   ${renderEffectQuestion(view, displayedUi, visiblePresentation)}
 
   <section
@@ -3593,7 +3625,7 @@ export function renderBattleScreen(
     <ol class="gf-player-list">${playerMarkup}</ol>
   </section>
 
-  ${renderActionRegion(view, displayedUi, visiblePresentation, nowMs)}
+  ${renderActionRegion(shownView, displayedUi, visiblePresentation, nowMs)}
   ${renderResponseRegion(view, displayedUi)}
 
   <section
@@ -3675,7 +3707,7 @@ export function renderBattleScreen(
   </footer>
 
   ${renderResultRegion(
-    presentationHoldsResult(visiblePresentation) ? { ...view, result: null } : view,
+    holdsResult ? { ...view, result: null } : view,
     links
   )}
 </main>`;
@@ -4356,8 +4388,11 @@ export function mountBattleScreen(
     presentation = next;
     // What was passed quickly is not heard late, at normal speed.
     if (wasFast || next.fastForward) {
+      const reachedSeq = next.activeStep?.step.eventSeq ?? Infinity;
       waitingSoundEvents = waitingSoundEvents.filter(
-        (event) => exchangeAudience(next, event.eventSeq) === "CONCERNED"
+        ({ eventSeq }) =>
+          eventSeq >= reachedSeq ||
+          exchangeAudience(next, eventSeq) === "CONCERNED"
       );
     }
     if (revealedConcealedCards) sounds.play("openCover");
@@ -4434,23 +4469,49 @@ export function mountBattleScreen(
     nextView.matchId !== currentView.matchId ||
     nextView.revision < currentView.revision;
 
+  // A command response can also arrive before its events. Drawing it at once
+  // would tell the outcome, even the end of the match, ahead of the staging.
+  let responseTimer: ReturnType<typeof setTimeout> | null = null;
+  let streamedRevision: number | null = null;
+  const isAheadOfStream = (nextView: GameViewState): boolean =>
+    streamedRevision !== null && nextView.revision > streamedRevision;
+  const stopResponseTimer = (): void => {
+    if (responseTimer !== null) clearTimeout(responseTimer);
+    responseTimer = null;
+  };
+  const showResponse = (nextView: GameViewState): void => {
+    currentView = nextView;
+    const nextUi = synchronizeUiState(currentUi, currentView);
+    if (nextUi === currentUi) {
+      renderAndBind();
+    } else {
+      update(nextUi);
+    }
+    scheduleDeadlineTick();
+  };
+
   renderAndBind();
   scheduleDeadlineTick();
   return {
     updateView(nextView) {
       if (disposed || isOutdated(nextView)) return;
-      currentView = nextView;
-      const nextUi = synchronizeUiState(currentUi, currentView);
-      if (nextUi === currentUi) {
-        renderAndBind();
-      } else {
-        update(nextUi);
+      stopResponseTimer();
+      if (!isAheadOfStream(nextView)) {
+        showResponse(nextView);
+        return;
       }
-      scheduleDeadlineTick();
+      // Without the stream, the response is all there is.
+      responseTimer = setTimeout(() => {
+        responseTimer = null;
+        if (isAheadOfStream(nextView) && !isOutdated(nextView)) {
+          showResponse(nextView);
+        }
+      }, RESPONSE_HOLD_MS);
     },
     applyRealtimeMessage(message, nowMs = now()) {
       if (disposed || message.type === "SYNC_ERROR") return;
       if (message.matchId !== currentView.matchId) return;
+      streamedRevision = message.snapshot.revision;
       if (message.type === "FULL_SNAPSHOT" && message.reason === "CLIENT_AHEAD") {
         // The server went back, for example to a backup. Its state counts.
         currentView = message.snapshot;
@@ -4511,6 +4572,7 @@ export function mountBattleScreen(
       if (disposed) return;
       disposed = true;
       stopDeadlineTimer();
+      stopResponseTimer();
       pressGuard.dispose();
       container.removeEventListener("pointerdown", pressStarted);
       container.removeEventListener("click", pressClicked, true);

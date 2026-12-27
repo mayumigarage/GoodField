@@ -1,4 +1,12 @@
-import type { Element } from "../../shared/src/card-types.ts";
+import type {
+  CardDefinition,
+  Element
+} from "../../shared/src/card-types.ts";
+import {
+  hasSpecialEffect,
+  instructionsOfKind,
+  reactionEffectFor
+} from "../../shared/src/cards.ts";
 import { findCardDefinition } from "../../shared/src/custom-card.ts";
 import type { GameCommand } from "../../shared/src/model.ts";
 import type {
@@ -253,6 +261,113 @@ function selectedDeclareAction(
         current.selectedLearnedMiracleIds
       )
     ) ?? null
+  );
+}
+
+/** Such an attack takes no chosen target, so it never reaches the actor. */
+function attacksEveryEnemy(definitions: readonly CardDefinition[]): boolean {
+  return definitions.some(
+    (definition) =>
+      instructionsOfKind(definition, "HIT_RATE").length > 0 ||
+      hasSpecialEffect(definition, "ATTACK_EVERY_ENEMY")
+  );
+}
+
+/** The targets that are left with everything that is selected. */
+function targetsOfSelection(
+  action: DeclareActionView,
+  definitions: readonly CardDefinition[],
+  view: GameViewState
+): string[] {
+  const attacks = definitions.some(
+    (definition) => instructionsOfKind(definition, "ATTACK").length > 0
+  );
+  return attacks && attacksEveryEnemy(definitions)
+    ? action.targetPlayerIds.filter((id) => id !== view.self?.playerId)
+    : action.targetPlayerIds;
+}
+
+function ownMp(view: GameViewState): number {
+  return (
+    view.players.find(({ playerId }) => playerId === view.self?.playerId)
+      ?.mp ?? 0
+  );
+}
+
+/**
+ * What the selection costs. The dream disguises no miracle, and gives a card
+ * that cuts costs only the face of another one, so the visible faces suffice.
+ */
+function mpCostOf(
+  definitions: readonly CardDefinition[],
+  view: GameViewState
+): number {
+  if (definitions.some((definition) => hasSpecialEffect(definition, "CUT_COST"))) {
+    return 0;
+  }
+  if (
+    definitions.some((definition) =>
+      hasSpecialEffect(definition, "CONSUME_ALL_MP")
+    )
+  ) {
+    return ownMp(view);
+  }
+  return definitions
+    .filter(({ category }) => category === "MIRACLE")
+    .reduce((total, definition) => total + (definition.mpCost ?? 0), 0);
+}
+
+const NOT_ENOUGH_MP = "MPが不足しています";
+
+/** Why a card or miracle cannot join the selected action, or null. */
+function additionProblem(
+  current: UiInteractionState,
+  view: GameViewState,
+  action: DeclareActionView,
+  added: CardInstanceView | LearnedMiracleView | undefined
+): string | null {
+  const definition = added && visibleDefinition(added, view);
+  if (!definition) return null;
+  const definitions = [...selectedDefinitions(current, view), definition];
+  if (
+    current.selectedTargetIds[0] === view.self?.playerId &&
+    !targetsOfSelection(action, definitions, view).includes(
+      current.selectedTargetIds[0] ?? ""
+    )
+  ) {
+    return "自分への攻撃には追加できません";
+  }
+  // Some attacks that are not additive are offered as additions, too.
+  const primaries = definitions.filter(
+    (one) => instructionsOfKind(one, "ATTACK")[0]?.additive === false
+  );
+  if (primaries.length > 1) return "主になる攻撃は1つだけ選べます";
+  if (mpCostOf(definitions, view) <= ownMp(view)) return null;
+  // A card that pays for the miracles may still follow.
+  const canCutCost = view.self?.hand.some((card) => {
+    const cutter = visibleDefinition(card, view);
+    return (
+      action.additiveCardInstanceIds.includes(card.instanceId) &&
+      cutter !== undefined &&
+      hasSpecialEffect(cutter, "CUT_COST")
+    );
+  });
+  return canCutCost ? null : NOT_ENOUGH_MP;
+}
+
+function handCard(
+  view: GameViewState,
+  cardInstanceId: string
+): CardInstanceView | undefined {
+  return view.self?.hand.find(({ instanceId }) => instanceId === cardInstanceId);
+}
+
+function learnedMiracle(
+  view: GameViewState,
+  id: string
+): LearnedMiracleView | undefined {
+  return view.self?.learnedMiracles.find(
+    ({ learnedMiracleId }) => learnedMiracleId === id
   );
 }
 
@@ -546,7 +661,10 @@ export function selectTarget(
   const action = selectedDeclareAction(current, view);
   const trade = tradeActionForDraft(current.tradeDraft, view);
   const selectableTargets =
-    trade?.targetPlayerIds ?? action?.targetPlayerIds ?? legalTargetIds(view);
+    trade?.targetPlayerIds ??
+    (action
+      ? targetsOfSelection(action, selectedDefinitions(current, view), view)
+      : legalTargetIds(view));
   if (!selectableTargets.includes(targetPlayerId)) return current;
   return {
     ...current,
@@ -577,6 +695,15 @@ export function selectActionCard(
     activeAction?.additiveCardInstanceIds.includes(cardInstanceId) ?? false;
   if (activeAction && isAdditiveForActive && !isRequiredByActive) {
     const selected = current.selectedActionCardIds.includes(cardInstanceId);
+    const problem = selected
+      ? null
+      : additionProblem(
+          current,
+          view,
+          activeAction,
+          handCard(view, cardInstanceId)
+        );
+    if (problem) return { ...current, selectionInvalidReason: problem };
     return {
       ...current,
       selectedActionCardIds: selected
@@ -892,6 +1019,15 @@ export function selectLearnedMiracle(
   if (activeAction && isAdditiveForActive && !isRequiredByActive) {
     const selected =
       current.selectedLearnedMiracleIds.includes(learnedMiracleId);
+    const problem = selected
+      ? null
+      : additionProblem(
+          current,
+          view,
+          activeAction,
+          learnedMiracle(view, learnedMiracleId)
+        );
+    if (problem) return { ...current, selectionInvalidReason: problem };
     return {
       ...current,
       selectedLearnedMiracleIds: selected
@@ -991,27 +1127,7 @@ export function actionPreview(
   ) {
     attackPower *= 2;
   }
-  const cutsCost = definitions.some((definition) =>
-    definition.instructions.some(
-      (instruction) =>
-        instruction.kind === "SPECIAL" &&
-        instruction.operation === "CUT_COST"
-    )
-  );
-  const consumesAllMp = definitions.some((definition) =>
-    definition.instructions.some(
-      (instruction) =>
-        instruction.kind === "SPECIAL" &&
-        instruction.operation === "CONSUME_ALL_MP"
-    )
-  );
-  const requiredMp = cutsCost
-    ? 0
-    : consumesAllMp
-      ? selfPlayer?.mp ?? 0
-      : definitions
-          .filter(({ category }) => category === "MIRACLE")
-          .reduce((sum, definition) => sum + (definition.mpCost ?? 0), 0);
+  const requiredMp = mpCostOf(definitions, view);
   const paintedElement = definitions
     .flatMap((definition) =>
       definition.instructions.filter(
@@ -1020,18 +1136,22 @@ export function actionPreview(
     )
     .at(-1)?.element;
   const targetPlayerId = current.selectedTargetIds[0] ?? null;
+  const targetPlayerIds = action
+    ? targetsOfSelection(action, definitions, view)
+    : [];
   const invalidReason =
     current.selectionInvalidReason ??
     (!hasSelection(current)
       ? "使用する神器または奇跡を選んでください"
       : !action
         ? "選択した組み合わせは現在使用できません"
-        : !targetPlayerId ||
-            !action.targetPlayerIds.includes(targetPlayerId)
+        : !targetPlayerId || !targetPlayerIds.includes(targetPlayerId)
           ? "対象を選んでください"
-          : current.interactionLocked
-            ? "コマンドを送信中です"
-            : null);
+          : requiredMp > ownMp(view)
+            ? NOT_ENOUGH_MP
+            : current.interactionLocked
+              ? "コマンドを送信中です"
+              : null);
   return {
     attackPower:
       attackInstructions.length === 0 || variableAttack
@@ -1043,7 +1163,7 @@ export function actionPreview(
         : (paintedElement ??
           combineElements(definitions.map(({ element }) => element))),
     requiredMp,
-    targetPlayerIds: action?.targetPlayerIds ?? [],
+    targetPlayerIds,
     canSubmit: invalidReason === null,
     invalidReason
   };
@@ -1063,13 +1183,27 @@ export function actionCardStatus(
     };
   }
   const activeAction = selectedDeclareAction(current, view);
-  const selectable = declareActions(view).some(
-    (action) => action.cardInstanceIds[0] === cardInstanceId
-  ) || (activeAction?.additiveCardInstanceIds.includes(cardInstanceId) ?? false);
+  const joins =
+    activeAction?.additiveCardInstanceIds.includes(cardInstanceId) ?? false;
+  const problem =
+    activeAction && joins && !selected
+      ? additionProblem(
+          current,
+          view,
+          activeAction,
+          handCard(view, cardInstanceId)
+        )
+      : null;
+  const selectable =
+    problem === null &&
+    (joins ||
+      declareActions(view).some(
+        (action) => action.cardInstanceIds[0] === cardInstanceId
+      ));
   return {
     selectable,
     selected,
-    invalidReason: selectable ? null : "現在は使用できません"
+    invalidReason: selectable ? null : problem ?? "現在は使用できません"
   };
 }
 
@@ -1088,17 +1222,28 @@ export function learnedMiracleStatus(
     };
   }
   const activeAction = selectedDeclareAction(current, view);
-  const selectable = declareActions(view).some(
-    (action) => action.learnedMiracleIds[0] === learnedMiracleId
-  ) ||
-    (activeAction?.additiveLearnedMiracleIds.includes(
-      learnedMiracleId
-    ) ??
-      false);
+  const joins =
+    activeAction?.additiveLearnedMiracleIds.includes(learnedMiracleId) ??
+    false;
+  const problem =
+    activeAction && joins && !selected
+      ? additionProblem(
+          current,
+          view,
+          activeAction,
+          learnedMiracle(view, learnedMiracleId)
+        )
+      : null;
+  const selectable =
+    problem === null &&
+    (joins ||
+      declareActions(view).some(
+        (action) => action.learnedMiracleIds[0] === learnedMiracleId
+      ));
   return {
     selectable,
     selected,
-    invalidReason: selectable ? null : "現在は使用できません"
+    invalidReason: selectable ? null : problem ?? "現在は使用できません"
   };
 }
 
@@ -1128,6 +1273,31 @@ function isElementFilter(
         instruction.operation === "FILTER_ATTACK_ELEMENT"
     ) ?? false
   );
+}
+
+const ONE_KIND_OF_REACTION = "止める・返す・弾くは1種類だけ選べます";
+
+/** The server takes one kind of answer; a filter can change what counts. */
+function mixesReactions(
+  sources: readonly (CardInstanceView | LearnedMiracleView | undefined)[],
+  view: GameViewState
+): boolean {
+  const attack = view.pendingAttack;
+  if (!attack) return false;
+  const definitions = sources
+    .map((source) => source && visibleDefinition(source, view))
+    .filter((definition) => definition !== undefined);
+  const element = definitions.some((definition) =>
+    hasSpecialEffect(definition, "FILTER_ATTACK_ELEMENT")
+  )
+    ? "PHYSICAL"
+    : attack.element;
+  const effects = definitions
+    .map((definition) =>
+      reactionEffectFor(definition, attack.attackKind, element)
+    )
+    .filter((effect) => effect !== null);
+  return new Set(effects).size > 1;
 }
 
 function hasSelectedElementFilter(
@@ -1200,17 +1370,29 @@ export function defenseCardStatus(
       invalidReason: "コマンドを送信中です"
     };
   }
-  const selectable =
+  const available =
     current.mode === "COMPOSING_REACTION" &&
     reactionCardAvailable(current, view, reaction, cardInstanceId);
+  const mixes =
+    available &&
+    !selected &&
+    mixesReactions(
+      [
+        ...selectedReactionSources(current, view),
+        handCard(view, cardInstanceId)
+      ],
+      view
+    );
+  const selectable = available && !mixes;
   const filterOnly = (reaction?.filterOnlyCardInstanceIds ?? []).includes(
     cardInstanceId
   );
   return {
     selectable,
     selected,
-    invalidReason:
-      selectable || filterOnly
+    invalidReason: mixes
+      ? ONE_KIND_OF_REACTION
+      : selectable || filterOnly
         ? null
         : view.pendingAttack?.customEffect
           ? "この効果への応答には使用できません"
@@ -1233,17 +1415,29 @@ export function defenseMiracleStatus(
       invalidReason: "コマンドを送信中です"
     };
   }
-  const selectable =
+  const available =
     current.mode === "COMPOSING_REACTION" &&
     reactionMiracleAvailable(current, view, reaction, learnedMiracleId);
+  const mixes =
+    available &&
+    !selected &&
+    mixesReactions(
+      [
+        ...selectedReactionSources(current, view),
+        learnedMiracle(view, learnedMiracleId)
+      ],
+      view
+    );
+  const selectable = available && !mixes;
   const filterOnly = (reaction?.filterOnlyLearnedMiracleIds ?? []).includes(
     learnedMiracleId
   );
   return {
     selectable,
     selected,
-    invalidReason:
-      selectable || filterOnly
+    invalidReason: mixes
+      ? ONE_KIND_OF_REACTION
+      : selectable || filterOnly
         ? null
         : view.pendingAttack?.customEffect
           ? "この効果への応答には使用できません"
@@ -1290,6 +1484,17 @@ export function selectDefenseCard(
       selectionInvalidReason: `防具は最大${reaction.maxDefenseCards}枚までです`
     };
   }
+  if (
+    mixesReactions(
+      [
+        ...selectedReactionSources(current, view),
+        handCard(view, cardInstanceId)
+      ],
+      view
+    )
+  ) {
+    return { ...current, selectionInvalidReason: ONE_KIND_OF_REACTION };
+  }
   return {
     ...current,
     selectedDefenseCardIds: [
@@ -1335,6 +1540,17 @@ export function selectDefenseMiracle(
       view
     );
   }
+  if (
+    mixesReactions(
+      [
+        ...selectedReactionSources(current, view),
+        learnedMiracle(view, learnedMiracleId)
+      ],
+      view
+    )
+  ) {
+    return { ...current, selectionInvalidReason: ONE_KIND_OF_REACTION };
+  }
   return {
     ...current,
     selectedDefenseLearnedMiracleIds: [
@@ -1359,30 +1575,18 @@ export function reactionPreview(
       total + (reaction?.defenseValueByCardInstanceId[instanceId] ?? 0),
     0
   );
-  const cutsCost = definitions.some((definition) =>
-    definition.instructions.some(
-      (instruction) =>
-        instruction.kind === "SPECIAL" &&
-        instruction.operation === "CUT_COST"
-    )
-  );
-  const requiredMp = cutsCost
-    ? 0
-    : definitions
-        .filter(({ category }) => category === "MIRACLE")
-        .reduce((total, definition) => total + (definition.mpCost ?? 0), 0);
-  const self = view.players.find(
-    ({ playerId }) => playerId === view.self?.playerId
-  );
+  const requiredMp = mpCostOf(definitions, view);
   const invalidReason =
     current.selectionInvalidReason ??
     (!reaction || current.mode !== "COMPOSING_REACTION"
       ? "現在は防御を選択できません"
-      : requiredMp > (self?.mp ?? 0)
-        ? "MPが不足しています"
-        : current.interactionLocked
-          ? "コマンドを送信中です"
-          : null);
+      : requiredMp > ownMp(view)
+        ? NOT_ENOUGH_MP
+        : mixesReactions(sources, view)
+          ? ONE_KIND_OF_REACTION
+          : current.interactionLocked
+            ? "コマンドを送信中です"
+            : null);
   return {
     reactionId: reaction?.reactionId ?? null,
     totalDefense,

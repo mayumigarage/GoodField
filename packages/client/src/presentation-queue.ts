@@ -1,7 +1,9 @@
+import { DISEASE_ORDER } from "../../shared/src/cards.ts";
 import type { DomainEvent } from "../../shared/src/model.ts";
 import {
   OFFICIAL_WEB_2026_07_26,
-  presentationStepsForBatch
+  presentationStepsForBatch,
+  tradePresentationStage
 } from "../../shared/src/presentation-timing.ts";
 import type {
   PresentationStep,
@@ -9,6 +11,7 @@ import type {
 } from "../../shared/src/presentation-timing.ts";
 import type {
   GameViewState,
+  PlayerPublicView,
   RealtimeMatchMessage
 } from "../../shared/src/protocol.ts";
 import { isDefensePenalty } from "./sound-effects.ts";
@@ -39,6 +42,21 @@ export type ActivePresentationStep = {
   endsAtMs: number;
 };
 
+/** The public values of the match at the step on screen. */
+type ShownBoard = Pick<
+  GameViewState,
+  | "gfCount"
+  | "activePlayerId"
+  | "actingPlayerId"
+  | "targetPlayerIds"
+  | "players"
+> & {
+  /** Events up to this revision were already in the values to begin with. */
+  baseRevision: number;
+  /** The last event that was looked at. */
+  eventSeq: number;
+};
+
 export type PresentationQueueState = {
   profile: PresentationTimingProfile;
   latestSnapshot: GameViewState | null;
@@ -50,6 +68,11 @@ export type PresentationQueueState = {
   lastCompletedEventSeq: number;
   /** Chosen by the viewer for the CPU exchanges that are waiting to play. */
   fastForward: boolean;
+  /**
+   * Null when the latest view is what to show: nothing is playing, or only
+   * events from before the first view, as after a reconnect.
+   */
+  shownBoard: ShownBoard | null;
 };
 
 /** How many times faster a fast-forwarded presentation plays. */
@@ -67,7 +90,272 @@ export function createPresentationQueue(
     concealedCardInstanceIds: [],
     lastQueuedEventSeq: 0,
     lastCompletedEventSeq: 0,
-    fastForward: false
+    fastForward: false,
+    shownBoard: null
+  };
+}
+
+/** Index of the last event up to a sequence number, or -1. */
+function lastIndexUpTo(
+  events: readonly DomainEvent[],
+  eventSeq: number
+): number {
+  let low = 0;
+  let high = events.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (events[middle]!.eventSeq <= eventSeq) low = middle + 1;
+    else high = middle;
+  }
+  return low - 1;
+}
+
+const SCENE_EVENTS_BEFORE = 512;
+const SCENE_EVENTS_AFTER = 128;
+
+/**
+ * The same presentation with only the events around the step on screen. Scenes
+ * search them many times in every drawing, and a batch can have thousands.
+ */
+export function presentationForDrawing(
+  state: PresentationQueueState
+): PresentationQueueState {
+  const { recentEvents, activeStep } = state;
+  if (recentEvents.length <= SCENE_EVENTS_BEFORE || !activeStep) return state;
+  const index = lastIndexUpTo(recentEvents, activeStep.step.eventSeq);
+  return {
+    ...state,
+    recentEvents: recentEvents.slice(
+      Math.max(0, index - SCENE_EVENTS_BEFORE),
+      index + 1 + SCENE_EVENTS_AFTER
+    )
+  };
+}
+
+function boardOf(view: GameViewState, eventSeq: number): ShownBoard {
+  return {
+    gfCount: view.gfCount,
+    activePlayerId: view.activePlayerId,
+    actingPlayerId: view.actingPlayerId,
+    targetPlayerIds: view.targetPlayerIds,
+    players: view.players,
+    baseRevision: view.revision,
+    eventSeq
+  };
+}
+
+function withPlayer(
+  board: ShownBoard,
+  playerId: string,
+  change: (player: PlayerPublicView) => Partial<PlayerPublicView>
+): ShownBoard {
+  return {
+    ...board,
+    players: board.players.map((player) =>
+      player.playerId === playerId
+        ? { ...player, ...change(player) }
+        : player
+    )
+  };
+}
+
+/** What an event changes in public, as the server's `applyEvent` does. */
+function boardAfter(board: ShownBoard, event: DomainEvent): ShownBoard {
+  switch (event.type) {
+    case "GF_COUNT_CHANGED":
+      return { ...board, gfCount: event.gfCount };
+    case "TURN_OPENED":
+      return {
+        ...board,
+        activePlayerId: event.playerId,
+        actingPlayerId: event.playerId,
+        targetPlayerIds: []
+      };
+    case "ATTACK_CREATED":
+      return {
+        ...board,
+        actingPlayerId: event.attack.actorId,
+        targetPlayerIds: [event.attack.targetPlayerId]
+      };
+    case "ATTACK_REDIRECTED":
+      return {
+        ...board,
+        actingPlayerId: event.actorId,
+        targetPlayerIds: [event.targetPlayerId]
+      };
+    case "TRADE_OFFERED":
+    case "TRADE_RESOLVED":
+    case "POST_TURN_AUTOMATIC_EFFECTS_COMPLETED":
+    case "TURN_CLOSED":
+      return {
+        ...board,
+        actingPlayerId: board.activePlayerId,
+        targetPlayerIds: []
+      };
+    case "MATCH_ENDED":
+      return {
+        ...board,
+        activePlayerId: null,
+        actingPlayerId: null,
+        targetPlayerIds: []
+      };
+    case "MP_SPENT":
+      return withPlayer(board, event.playerId, () => ({ mp: event.mpAfter }));
+    case "RESOURCE_CHANGED":
+      return withPlayer(board, event.playerId, () =>
+        event.resource === "HP"
+          ? { hp: event.valueAfter }
+          : event.resource === "MP"
+            ? { mp: event.valueAfter }
+            : { money: event.valueAfter }
+      );
+    case "RESOURCES_EXCHANGED":
+      return withPlayer(board, event.playerId, () => ({
+        hp: event.hpAfter,
+        mp: event.mpAfter,
+        money: event.moneyAfter
+      }));
+    case "TRADE_PAYMENT_COLLECTED":
+      return withPlayer(
+        withPlayer(board, event.payerPlayerId, () => ({
+          hp: event.payerHpAfter,
+          mp: event.payerMpAfter,
+          money: event.payerMoneyAfter
+        })),
+        event.recipientPlayerId,
+        () => ({ money: event.recipientMoneyAfter })
+      );
+    case "DAMAGE_APPLIED":
+    case "REVIVAL_RESOLVED":
+      return withPlayer(board, event.playerId, () => ({ hp: event.hpAfter }));
+    case "PLAYER_ASCENDED":
+      return withPlayer(board, event.playerId, () =>
+        event.reason === "HP_ZERO" ? { alive: false, hp: 0 } : { alive: false }
+      );
+    case "CALAMITY_APPLIED":
+      return withPlayer(board, event.playerId, (player) => {
+        const calamities = { ...player.calamities };
+        if (DISEASE_ORDER.includes(event.calamity)) {
+          for (const disease of DISEASE_ORDER) delete calamities[disease];
+        }
+        calamities[event.calamity] = true;
+        return { calamities };
+      });
+    case "CALAMITY_WORSENED": {
+      const { from, to } = event;
+      if (to === null) return board;
+      return withPlayer(board, event.playerId, (player) => {
+        const calamities = { ...player.calamities };
+        delete calamities[from];
+        calamities[to] = true;
+        return { calamities };
+      });
+    }
+    case "CALAMITIES_REMOVED":
+      return withPlayer(board, event.playerId, (player) => {
+        const calamities = { ...player.calamities };
+        for (const calamity of event.calamities) delete calamities[calamity];
+        return { calamities };
+      });
+    case "GUARDIAN_ASSIGNED":
+      return withPlayer(board, event.playerId, () => ({
+        guardian: event.guardian
+      }));
+    case "GUARDIAN_DEPARTED":
+      return withPlayer(board, event.playerId, (player) =>
+        player.guardian?.guardianId === event.guardianId
+          ? { guardian: null }
+          : {}
+      );
+    case "MIRACLE_LEARNED":
+      return withPlayer(board, event.playerId, () => ({
+        lastMiracleCardDefinitionId: event.miracle.cardDefinitionId
+      }));
+    case "MIRACLE_CAST":
+      return withPlayer(board, event.playerId, () => ({
+        lastMiracleCardDefinitionId: event.cardDefinitionId
+      }));
+    default:
+      return board;
+  }
+}
+
+/** The last event whose result belongs on the board during a step. */
+function shownThrough(step: PresentationStep): number {
+  const { event } = step;
+  const waits =
+    // Shown by the exchange itself until it is over.
+    event.type === "RESOURCES_EXCHANGED" ||
+    // One notice for everybody comes before the money goes.
+    (event.type === "RESOURCE_CHANGED" &&
+      event.resource === "MONEY" &&
+      event.reason === "PHENOMENON") ||
+    // Paid when the coin arrives.
+    ((event.type === "TRADE_PAYMENT_COLLECTED" ||
+      (event.type === "RESOURCE_CHANGED" && step.kind === "TRADE")) &&
+      tradePresentationStage(step) !== "SETTLE");
+  if (waits) return step.eventSeq - 1;
+  return step.outcomes?.at(-1)?.eventSeq ?? step.eventSeq;
+}
+
+/** Brings the board to the step on screen, looking at every event once. */
+function followStep(state: PresentationQueueState): PresentationQueueState {
+  const { shownBoard, activeStep, recentEvents } = state;
+  if (!shownBoard) return state;
+  if (!activeStep) {
+    return state.pendingSteps.length === 0
+      ? { ...state, shownBoard: null }
+      : state;
+  }
+  const eventSeq = shownThrough(activeStep.step);
+  if (eventSeq <= shownBoard.eventSeq) return state;
+  let board = shownBoard;
+  const end = lastIndexUpTo(recentEvents, eventSeq);
+  for (
+    let index = lastIndexUpTo(recentEvents, shownBoard.eventSeq) + 1;
+    index <= end;
+    index += 1
+  ) {
+    const event = recentEvents[index]!;
+    if (event.revision > board.baseRevision) board = boardAfter(board, event);
+  }
+  return { ...state, shownBoard: { ...board, eventSeq } };
+}
+
+/**
+ * The view with the public values of the step on screen instead of the final
+ * ones. Hands, connections and what the viewer can do stay the latest.
+ */
+export function viewAtPresentation(
+  view: GameViewState,
+  state: PresentationQueueState | null
+): GameViewState {
+  const board = state?.shownBoard;
+  if (!board) return view;
+  const shown = new Map(
+    board.players.map((player) => [player.playerId, player])
+  );
+  return {
+    ...view,
+    gfCount: board.gfCount,
+    activePlayerId: board.activePlayerId,
+    actingPlayerId: board.actingPlayerId,
+    targetPlayerIds: board.targetPlayerIds,
+    players: view.players.map((latest) => {
+      const player = shown.get(latest.playerId);
+      if (!player) return latest;
+      const { hp, mp, money, alive, calamities, guardian } = player;
+      return {
+        ...latest,
+        hp,
+        mp,
+        money,
+        alive,
+        calamities,
+        guardian,
+        lastMiracleCardDefinitionId: player.lastMiracleCardDefinitionId ?? null
+      };
+    })
   };
 }
 
@@ -122,7 +410,7 @@ export function exchangeAudience(
 ): ExchangeAudience {
   const snapshot = state.latestSnapshot;
   const events = state.recentEvents;
-  const index = events.findLastIndex((event) => event.eventSeq <= eventSeq);
+  const index = lastIndexUpTo(events, eventSeq);
   if (!snapshot || index < 0) return "CONCERNED";
   let start = index;
   while (start > 0 && !EXCHANGE_BOUNDARIES.has(events[start]!.type)) {
@@ -230,9 +518,12 @@ function trimRecentEvents(
     ({ eventSeq }) => eventSeq >= firstUnplayedSeq
   );
   const kept = firstUnplayed < 0 ? events.length : firstUnplayed;
-  return events.slice(
-    Math.max(0, Math.min(kept, events.length) - RECENT_EVENT_LIMIT)
-  );
+  let start = Math.max(0, kept - RECENT_EVENT_LIMIT);
+  // Half an exchange would not tell whom it concerns.
+  while (start > 0 && !EXCHANGE_BOUNDARIES.has(events[start]!.type)) {
+    start -= 1;
+  }
+  return events.slice(start);
 }
 
 function completeActiveStep(
@@ -301,17 +592,24 @@ function revealConcealedCardsWhenSettled(
   };
 }
 
+function settle(
+  state: PresentationQueueState,
+  nowMs: number
+): PresentationQueueState {
+  return followStep(
+    revealConcealedCardsWhenSettled(settleSpeed(state, nowMs))
+  );
+}
+
 export function advancePresentationClock(
   state: PresentationQueueState,
   nowMs: number
 ): PresentationQueueState {
   const started = state.activeStep ? state : startNextStep(state, nowMs);
   if (!started.activeStep || nowMs < started.activeStep.endsAtMs) {
-    return revealConcealedCardsWhenSettled(settleSpeed(started, nowMs));
+    return settle(started, nowMs);
   }
-  return revealConcealedCardsWhenSettled(
-    settleSpeed(startNextStep(completeActiveStep(started), nowMs), nowMs)
-  );
+  return settle(startNextStep(completeActiveStep(started), nowMs), nowMs);
 }
 
 export function enqueuePresentationEvents(
@@ -372,6 +670,11 @@ export function enqueuePresentationEvents(
   const queued: PresentationQueueState = {
     ...advanced,
     latestSnapshot: snapshot,
+    shownBoard:
+      advanced.shownBoard ??
+      (newEvents.length > 0 && advanced.latestSnapshot
+        ? boardOf(advanced.latestSnapshot, advanced.lastQueuedEventSeq)
+        : null),
     recentEvents,
     pendingSteps,
     concealedCardInstanceIds: [
@@ -383,9 +686,7 @@ export function enqueuePresentationEvents(
     lastQueuedEventSeq:
       newEvents.at(-1)?.eventSeq ?? advanced.lastQueuedEventSeq
   };
-  return revealConcealedCardsWhenSettled(
-    settleSpeed(startNextStep(queued, nowMs), nowMs)
-  );
+  return settle(startNextStep(queued, nowMs), nowMs);
 }
 
 export function replacePresentationFromSnapshot(
@@ -447,11 +748,9 @@ export function skipCurrentPresentation(
 ): PresentationQueueState {
   const started = state.activeStep ? state : startNextStep(state, nowMs);
   if (!started.activeStep) {
-    return revealConcealedCardsWhenSettled(settleSpeed(started, nowMs));
+    return settle(started, nowMs);
   }
-  return revealConcealedCardsWhenSettled(
-    settleSpeed(startNextStep(completeActiveStep(started), nowMs), nowMs)
-  );
+  return settle(startNextStep(completeActiveStep(started), nowMs), nowMs);
 }
 
 export function presentationRemainingMs(

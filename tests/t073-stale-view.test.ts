@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { mountBattleScreen } from "../packages/client/src/battle-screen.ts";
+import {
+  RESPONSE_HOLD_MS,
+  mountBattleScreen
+} from "../packages/client/src/battle-screen.ts";
 import {
   initialUiState,
   lockForCommand,
@@ -151,5 +154,29 @@ test("T-073 a command that got no snapshot back unlocks the buttons", () => {
   assert.equal(screen.getUiState().interactionLocked, false);
   assert.equal(screen.getUiState().awaitingCommandId, null);
   assert.equal(screen.getUiState().mode, "COMPOSING_REACTION");
+  screen.dispose();
+});
+
+test("T-073 a response ahead of the realtime stream waits for its events", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { before, asked } = attackedViews();
+  const { screen } = mounted(before);
+  screen.applyRealtimeMessage(
+    {
+      type: "FULL_SNAPSHOT",
+      matchId: before.matchId,
+      eventSeq: 1,
+      reason: "INITIAL_SYNC",
+      recentEvents: [],
+      snapshot: before
+    },
+    START_MS
+  );
+  screen.updateView(asked);
+  assert.equal(screen.getUiState().revision, before.revision);
+
+  // Without the stream, the response is shown after a while.
+  t.mock.timers.tick(RESPONSE_HOLD_MS);
+  assert.equal(screen.getUiState().revision, asked.revision);
   screen.dispose();
 });

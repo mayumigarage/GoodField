@@ -8,10 +8,15 @@ import type {
 import {
   CARD_POOL_VERSION,
   DEMON_GRANT_POOL,
+  DISEASE_ORDER,
   STANDARD_CARD_DEFINITIONS,
   attackStandsAlone,
-  instructionsOfKind
+  hasSpecialEffect,
+  instructionsOfKind,
+  reactionEffectFor
 } from "../../shared/src/cards.ts";
+import type { ReactionEffect } from "../../shared/src/cards.ts";
+export { reactionEffectFor };
 import {
   STANDARD_DECK_PRESET,
   customCardsOf,
@@ -1533,27 +1538,6 @@ export function canDefenseBlock(
   return defenseElement === opposite[attackElement];
 }
 
-export type ReactionEffect = "BLOCK" | "REFLECT" | "BOUNCE";
-
-export function reactionEffectFor(
-  definition: CardDefinition,
-  attackKind: AttackKind,
-  attackElement: Element
-): ReactionEffect | null {
-  if (hasSpecialEffect(definition, "REFLECT_ANYTHING")) return "REFLECT";
-  if (attackKind === "WEAPON" && attackElement === "PHYSICAL") {
-    if (hasSpecialEffect(definition, "BLOCK_WEAPON")) return "BLOCK";
-    if (hasSpecialEffect(definition, "REFLECT_WEAPON")) return "REFLECT";
-    if (hasSpecialEffect(definition, "BOUNCE_WEAPON")) return "BOUNCE";
-  }
-  if (attackKind === "MIRACLE") {
-    if (hasSpecialEffect(definition, "BLOCK_MIRACLE")) return "BLOCK";
-    if (hasSpecialEffect(definition, "REFLECT_MIRACLE")) return "REFLECT";
-    if (hasSpecialEffect(definition, "BOUNCE_MIRACLE")) return "BOUNCE";
-  }
-  return null;
-}
-
 /** 攻{ダメージ} / 攻{ダメージ×2}: only ever answers damage that was received. */
 function hasCounterAttack(definition: CardDefinition): boolean {
   return instructionsOfKind(definition, "ATTACK").some(
@@ -2338,15 +2322,6 @@ function startTargetedCardReaction(
     playerId: options.targetPlayerId,
     inputDeadlineAt: deadlineFor(context, options.targetPlayerId)
   });
-}
-
-function hasSpecialEffect(
-  definition: CardDefinition,
-  operation: SpecialEffectOperation
-): boolean {
-  return instructionsOfKind(definition, "SPECIAL").some(
-    (instruction) => instruction.operation === operation
-  );
 }
 
 function attackSourceAmount(
@@ -3333,13 +3308,6 @@ const GUARDIAN_NAMES = [
   "地球神",
   "月神"
 ] as const;
-
-const DISEASE_ORDER: readonly Calamity[] = [
-  "COLD",
-  "FEVER",
-  "HELL_SICKNESS",
-  "HEAVEN_SICKNESS"
-];
 
 const GUARDIAN_ACTION_DEFINITIONS: readonly CardDefinition[] =
   STANDARD_CARD_DEFINITIONS.filter(
