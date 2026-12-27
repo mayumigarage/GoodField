@@ -197,7 +197,12 @@ export type PresentationQueueState = {
   concealedCardInstanceIds: string[];
   lastQueuedEventSeq: number;
   lastCompletedEventSeq: number;
+  /** Chosen by the viewer for the CPU exchanges that are waiting to play. */
+  fastForward: boolean;
 };
+
+/** How many times faster a fast-forwarded presentation plays. */
+export const FAST_FORWARD_RATE = 4;
 
 type StepDefinition = {
   kind: PresentationStageKind;
@@ -215,8 +220,151 @@ export function createPresentationQueue(
     pendingSteps: [],
     concealedCardInstanceIds: [],
     lastQueuedEventSeq: 0,
-    lastCompletedEventSeq: 0
+    lastCompletedEventSeq: 0,
+    fastForward: false
   };
+}
+
+// The events between two of these are one exchange.
+const EXCHANGE_BOUNDARIES: ReadonlySet<DomainEvent["type"]> = new Set([
+  "TURN_OPENED",
+  "ACTION_REQUESTED",
+  "ACTION_DECLARED",
+  "GF_COUNT_CHANGED",
+  "POST_TURN_AUTOMATIC_EFFECTS_STARTED",
+  "GUARDIAN_CHECKED",
+  "CONFUSION_ACTIONS_STARTED",
+  "CONFUSION_ACTION_SELECTED",
+  "PHENOMENON_SELECTED",
+  "DEMON_APPEARED"
+]);
+
+/**
+ * "CPU": only CPU seats other than the viewer take part. "NEUTRAL": nobody is
+ * named. "CONCERNED": the viewer, a human or the match result is in it.
+ */
+export type ExchangeAudience = "CPU" | "NEUTRAL" | "CONCERNED";
+
+function namesIn(value: unknown, names: Set<string>): void {
+  if (typeof value === "string") {
+    names.add(value);
+  } else if (typeof value === "object" && value !== null) {
+    for (const [key, entry] of Object.entries(value)) {
+      names.add(key);
+      namesIn(entry, names);
+    }
+  }
+}
+
+/** Events that name a player without showing anything about that player. */
+function isSilentAboutPlayers(event: DomainEvent): boolean {
+  return (
+    event.type === "PLAYER_CONNECTION_CHANGED" ||
+    (event.type === "GUARDIAN_CHECKED" && !event.acted)
+  );
+}
+
+/**
+ * Who the exchange around an event concerns. It reads only what the viewer was
+ * sent, so it cannot give away anything hidden.
+ */
+export function exchangeAudience(
+  state: PresentationQueueState,
+  eventSeq: number
+): ExchangeAudience {
+  const snapshot = state.latestSnapshot;
+  const events = state.recentEvents;
+  const index = events.findLastIndex((event) => event.eventSeq <= eventSeq);
+  if (!snapshot || index < 0) return "CONCERNED";
+  let start = index;
+  while (start > 0 && !EXCHANGE_BOUNDARIES.has(events[start]!.type)) {
+    start -= 1;
+  }
+  const names = new Set<string>();
+  for (let at = start; at < events.length; at += 1) {
+    const event = events[at]!;
+    if (at > start && EXCHANGE_BOUNDARIES.has(event.type)) break;
+    if (event.type === "MATCH_ENDED") return "CONCERNED";
+    if (!isSilentAboutPlayers(event)) namesIn(event, names);
+  }
+  let audience: ExchangeAudience = "NEUTRAL";
+  for (const { playerId, controller } of snapshot.players) {
+    if (!names.has(playerId)) continue;
+    if (playerId === snapshot.self?.playerId || controller !== "CPU") {
+      return "CONCERNED";
+    }
+    audience = "CPU";
+  }
+  return audience;
+}
+
+function playbackRate(state: PresentationQueueState): number {
+  return state.fastForward ? FAST_FORWARD_RATE : 1;
+}
+
+/** How far the step on screen has come, measured at normal speed. */
+export function presentationElapsedMs(
+  state: PresentationQueueState,
+  nowMs: number
+): number {
+  if (!state.activeStep) return 0;
+  return (
+    Math.max(0, nowMs - state.activeStep.startedAtMs) * playbackRate(state)
+  );
+}
+
+// The step on screen keeps the part it has played and changes only its speed.
+function withSpeed(
+  state: PresentationQueueState,
+  fastForward: boolean,
+  nowMs: number
+): PresentationQueueState {
+  if (state.fastForward === fastForward) return state;
+  const next = { ...state, fastForward };
+  const active = state.activeStep;
+  if (!active) return next;
+  const rate = playbackRate(next);
+  const elapsedMs = presentationElapsedMs(state, nowMs);
+  const remainingMs =
+    Math.max(0, active.endsAtMs - nowMs) * playbackRate(state);
+  return {
+    ...next,
+    activeStep: {
+      step: active.step,
+      startedAtMs: nowMs - elapsedMs / rate,
+      endsAtMs: nowMs + Math.ceil(remainingMs / rate)
+    }
+  };
+}
+
+// Normal speed comes back with the queue empty, and before anything that
+// concerns the viewer, also when later events show that the step on screen does.
+function settleSpeed(
+  state: PresentationQueueState,
+  nowMs: number
+): PresentationQueueState {
+  if (!state.fastForward) return state;
+  const active = state.activeStep;
+  const keeps = active
+    ? exchangeAudience(state, active.step.eventSeq) !== "CONCERNED"
+    : state.pendingSteps.length > 0;
+  return keeps ? state : withSpeed(state, false, nowMs);
+}
+
+/** Whether the fast-forward button belongs to the step on screen. */
+export function offersFastForward(state: PresentationQueueState): boolean {
+  const step = state.activeStep?.step;
+  if (!step || step.durationMs === 0) return false;
+  const audience = exchangeAudience(state, step.eventSeq);
+  return audience === "CPU" || (state.fastForward && audience === "NEUTRAL");
+}
+
+export function toggleFastForward(
+  state: PresentationQueueState,
+  nowMs: number
+): PresentationQueueState {
+  if (state.fastForward) return withSpeed(state, false, nowMs);
+  return offersFastForward(state) ? withSpeed(state, true, nowMs) : state;
 }
 
 function isBuyTrade(
@@ -723,12 +871,19 @@ function startNextStep(
   while (!nextState.activeStep && nextState.pendingSteps.length > 0) {
     const step = nextState.pendingSteps[0];
     if (!step) break;
+    if (
+      nextState.fastForward &&
+      step.durationMs > 0 &&
+      exchangeAudience(nextState, step.eventSeq) === "CONCERNED"
+    ) {
+      nextState = { ...nextState, fastForward: false };
+    }
     nextState = {
       ...nextState,
       activeStep: {
         step,
         startedAtMs: nowMs,
-        endsAtMs: nowMs + step.durationMs
+        endsAtMs: nowMs + Math.ceil(step.durationMs / playbackRate(nextState))
       },
       pendingSteps: nextState.pendingSteps.slice(1)
     };
@@ -761,10 +916,10 @@ export function advancePresentationClock(
 ): PresentationQueueState {
   const started = state.activeStep ? state : startNextStep(state, nowMs);
   if (!started.activeStep || nowMs < started.activeStep.endsAtMs) {
-    return revealConcealedCardsWhenSettled(started);
+    return revealConcealedCardsWhenSettled(settleSpeed(started, nowMs));
   }
   return revealConcealedCardsWhenSettled(
-    startNextStep(completeActiveStep(started), nowMs)
+    settleSpeed(startNextStep(completeActiveStep(started), nowMs), nowMs)
   );
 }
 
@@ -836,7 +991,9 @@ export function enqueuePresentationEvents(
     lastQueuedEventSeq:
       newEvents.at(-1)?.eventSeq ?? advanced.lastQueuedEventSeq
   };
-  return revealConcealedCardsWhenSettled(startNextStep(queued, nowMs));
+  return revealConcealedCardsWhenSettled(
+    settleSpeed(startNextStep(queued, nowMs), nowMs)
+  );
 }
 
 export function replacePresentationFromSnapshot(
@@ -897,9 +1054,11 @@ export function skipCurrentPresentation(
   nowMs: number
 ): PresentationQueueState {
   const started = state.activeStep ? state : startNextStep(state, nowMs);
-  if (!started.activeStep) return revealConcealedCardsWhenSettled(started);
+  if (!started.activeStep) {
+    return revealConcealedCardsWhenSettled(settleSpeed(started, nowMs));
+  }
   return revealConcealedCardsWhenSettled(
-    startNextStep(completeActiveStep(started), nowMs)
+    settleSpeed(startNextStep(completeActiveStep(started), nowMs), nowMs)
   );
 }
 

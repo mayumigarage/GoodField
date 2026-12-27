@@ -16,6 +16,11 @@ import {
   advancePresentationClock,
   applyRealtimePresentationMessage,
   createPresentationQueue,
+  exchangeAudience,
+  FAST_FORWARD_RATE,
+  offersFastForward,
+  presentationElapsedMs,
+  toggleFastForward,
   isPresentationSettled,
   presentationStepsForEvent,
   tradePresentationStage
@@ -1563,7 +1568,7 @@ function presentationTrade(
   if (!active || active.step.kind !== "TRADE") return null;
   const { event } = active.step;
   const stage = tradePresentationStage(active.step);
-  const elapsedMs = Math.max(0, nowMs - active.startedAtMs);
+  const elapsedMs = presentationElapsedMs(presentation, nowMs);
   if (event.type === "RESOURCE_CHANGED") {
     const hostId = guardianHostBefore(presentation, event.eventSeq);
     if (!hostId) return null;
@@ -1767,8 +1772,22 @@ function presentationEffectDelayStyle(
   presentation: PresentationQueueState | null,
   nowMs: number
 ): string {
-  const startedAtMs = presentation?.activeStep?.startedAtMs ?? nowMs;
-  return `--gf-effect-delay: ${-Math.max(0, nowMs - startedAtMs)}ms`;
+  const elapsedMs = presentation
+    ? presentationElapsedMs(presentation, nowMs)
+    : 0;
+  return `--gf-effect-delay: ${-elapsedMs}ms`;
+}
+
+function renderFastForward(
+  presentation: PresentationQueueState | null
+): string {
+  if (!presentation || !offersFastForward(presentation)) return "";
+  return `<button
+    type="button"
+    class="gf-fast-forward"
+    data-fast-forward
+    aria-pressed="${String(presentation.fastForward)}"
+  ><span aria-hidden="true">▶▶</span> 早送り</button>`;
 }
 
 function renderResourceEffectLabel(effect: ResourceChangedEvent): string {
@@ -3558,6 +3577,7 @@ export function renderBattleScreen(
   </header>
 
   ${renderPresentationRegion(view, visiblePresentation, nowMs)}
+  ${renderFastForward(visiblePresentation)}
   ${renderEffectQuestion(view, displayedUi, visiblePresentation)}
 
   <section
@@ -3818,6 +3838,10 @@ export function mountBattleScreen(
     const scrolled = SCROLLING_TEXTS.map(
       (selector) => container.querySelector(selector)?.scrollTop ?? 0
     );
+    const fastForwardHadFocus =
+      container.ownerDocument?.activeElement?.hasAttribute(
+        "data-fast-forward"
+      ) ?? false;
     container.innerHTML = renderBattleScreen(
       currentView,
       currentUi,
@@ -3835,6 +3859,34 @@ export function mountBattleScreen(
       currentUi,
       renderNow
     );
+    const fastForward = container.querySelector<HTMLButtonElement>(
+      "[data-fast-forward]"
+    );
+    fastForward?.addEventListener("click", () => {
+      setPresentation(toggleFastForward(presentation, now()));
+      renderAndBind();
+      scheduleDeadlineTick();
+    });
+    // Space clicks only on release, and a redraw in between would lose it.
+    fastForward?.addEventListener("keydown", (event) => {
+      if (event.key !== " ") return;
+      event.preventDefault();
+      if (!event.repeat) fastForward.click();
+    });
+    if (fastForwardHadFocus) fastForward?.focus({ preventScroll: true });
+    // The stylesheet's own durations speed up together with the queue. The
+    // input deadline runs on the server's clock and stays as it is.
+    if (presentation.fastForward) {
+      for (const animation of container.getAnimations?.({ subtree: true }) ??
+        []) {
+        if (
+          (animation as Partial<CSSAnimation>).animationName !==
+          "gf-deadline-drain"
+        ) {
+          animation.playbackRate = FAST_FORWARD_RATE;
+        }
+      }
+    }
     const battleRoot = container.querySelector<HTMLElement>(
       ".gf-battle-screen"
     );
@@ -4230,8 +4282,12 @@ export function mountBattleScreen(
       return;
     }
     soundedStepIds.add(stepId);
-    if (effect) sounds.play(effect);
+    if (effect && !isFastForwarded(event)) sounds.play(effect);
   };
+  // Sounds of hurried exchanges would pile up, so they are left out.
+  const isFastForwarded = (event: DomainEvent): boolean =>
+    presentation.fastForward &&
+    exchangeAudience(presentation, event.eventSeq) !== "CONCERNED";
 
   // Events without a picture of their own only get zero-length steps, which
   // never become active. They wait here until everything before them has played.
@@ -4274,7 +4330,7 @@ export function mountBattleScreen(
       const stage = tradePresentationStage(step);
       if (stage === "STAMP" && !soundedStepIds.has(step.stepId)) {
         soundedStepIds.add(step.stepId);
-        sounds.play("button");
+        if (!presentation.fastForward) sounds.play("button");
       }
       if (stage !== "SETTLE") return;
     }
@@ -4296,7 +4352,14 @@ export function mountBattleScreen(
     const revealedConcealedCards =
       presentation.concealedCardInstanceIds.length > 0 &&
       next.concealedCardInstanceIds.length === 0;
+    const wasFast = presentation.fastForward;
     presentation = next;
+    // What was passed quickly is not heard late, at normal speed.
+    if (wasFast || next.fastForward) {
+      waitingSoundEvents = waitingSoundEvents.filter(
+        (event) => exchangeAudience(next, event.eventSeq) === "CONCERNED"
+      );
+    }
     if (revealedConcealedCards) sounds.play("openCover");
   };
 
@@ -4327,10 +4390,18 @@ export function mountBattleScreen(
   const scheduleDeadlineTick = (): void => {
     stopDeadlineTimer();
     if (!shouldTickDeadline()) return;
+    // Hurried steps are shorter than the usual beat of the clock.
+    const delayMs =
+      presentation.fastForward && presentation.activeStep
+        ? Math.min(
+            250,
+            Math.max(30, presentation.activeStep.endsAtMs - now())
+          )
+        : 250;
     deadlineTimer = setTimeout(() => {
       deadlineTimer = null;
       tick();
-    }, 250);
+    }, delayMs);
   };
   const tick = (nowMs = now()): void => {
     if (disposed) return;
@@ -7869,6 +7940,36 @@ export const BATTLE_SCREEN_STYLES = `
   color: #b03060;
 }
 
+/* Under the miracles, clear of the hand and the buttons. */
+.gf-fast-forward {
+  position: absolute;
+  z-index: 21;
+  right: 1.5%;
+  bottom: 5.2%;
+  min-block-size: 32px;
+  padding: 4px 12px;
+  border: 2px solid #008f6f;
+  border-radius: 10px;
+  color: #445;
+  background: #ffeab0;
+  font: inherit;
+  font-size: clamp(12px, 1.4815cqi, 16px);
+  font-weight: 750;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.gf-fast-forward[aria-pressed="true"] {
+  color: #eeffee;
+  background: #006b53;
+}
+
+.gf-fast-forward:focus-visible {
+  outline: 4px solid #fff3a0;
+  outline-offset: 2px;
+}
+
 .gf-battle-footer {
   position: absolute;
   z-index: 20;
@@ -8639,6 +8740,20 @@ export const BATTLE_SCREEN_STYLES = `
     :is([data-submit-reaction], [data-submit-forgive])::after,
   .gf-response__actions [data-submit-forgive]::after {
     content: none;
+  }
+
+  /* In the bar at the bottom; the wide buttons make room for it. */
+  .gf-fast-forward {
+    position: fixed;
+    inset: auto auto 6px 4px;
+    min-block-size: 44px;
+    padding-inline: 4px;
+    font-size: 12px;
+  }
+
+  .gf-battle-screen:has(.gf-fast-forward)
+    :is(.gf-action__confirm, .gf-action__pray, .gf-response) {
+    left: 80px;
   }
 
   .gf-result {
