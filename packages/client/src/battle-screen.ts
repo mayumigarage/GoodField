@@ -4975,9 +4975,6 @@ export const BATTLE_SCREEN_STYLES = `
 }
 
 .gf-player__lasting {
-  position: absolute;
-  z-index: 2;
-  inset: auto 2px 1px 2px;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
@@ -4988,14 +4985,76 @@ export const BATTLE_SCREEN_STYLES = `
   pointer-events: none;
 }
 
+/* A line of its own at the bottom of the row: the name and HP give up the
+   height instead of being covered. The narrow portrait board has its own. */
+@media (min-width: 701px), (orientation: landscape) {
+  .gf-player:has(.gf-player__lasting) {
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  .gf-player:has(.gf-player__lasting) .gf-player__header {
+    min-block-size: 0;
+    max-block-size: 100%;
+    overflow: hidden;
+    /* Side by side: stacked, a guardian pushes the name out of the row. */
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .gf-player:has(.gf-player__lasting) .gf-player__name {
+    flex: 1 1 0;
+    min-inline-size: 0;
+  }
+
+  .gf-player:has(.gf-player__lasting) .gf-player__guardian {
+    max-inline-size: 60%;
+    padding-block: 0;
+  }
+
+  .gf-player:has(.gf-player__lasting) .gf-player__guardian-art {
+    inline-size: 1.2em;
+    block-size: 1.2em;
+  }
+
+  .gf-player:has(.gf-player__lasting) .gf-player__calamities {
+    display: flex;
+  }
+
+  .gf-player__lasting {
+    grid-column: 1 / -1;
+  }
+
+  .gf-battle-screen .gf-player:has(.gf-player__lasting) .gf-player__name,
+  .gf-battle-screen .gf-player:has(.gf-player__lasting) .gf-resources dd {
+    font-size: clamp(9px, 1.6cqi, 17px);
+    line-height: 1;
+  }
+
+  /* Four or more take two lines, so the first line gets smaller still. */
+  .gf-battle-screen .gf-player:has(.gf-player__lasting li:nth-child(4)) .gf-player__name,
+  .gf-battle-screen .gf-player:has(.gf-player__lasting li:nth-child(4)) .gf-resources dd {
+    font-size: clamp(8px, 1.15cqi, 13px);
+  }
+
+  .gf-player__lasting:has(li:nth-child(4)) li {
+    font-size: clamp(7px, 0.75cqi, 8px);
+  }
+
+  .gf-player__lasting li:nth-child(n),
+  .gf-resources dt {
+    line-height: 1.1;
+  }
+}
+
 .gf-player__lasting li {
   padding: 0 4px;
   border-radius: 999px;
   color: #ffffff;
   background: #2f7d4f;
-  font-size: clamp(7px, 1cqi, 11px);
+  font-size: clamp(7px, 0.9cqi, 10px);
+  font-feature-settings: "palt";
   font-weight: 700;
-  line-height: 1.3;
+  line-height: 1.2;
   white-space: nowrap;
 }
 

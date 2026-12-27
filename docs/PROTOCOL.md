@@ -147,6 +147,10 @@ type RealtimeFullSnapshot = {
 - 操作中は最新`phase`、合法手、対象、防御要求、取引確認、入力期限を復元する。
 - CPU代行中はプレイヤーの`controller = "CPU"`を正本とし、人間入力を復元しない。
 - 観戦者は`self = null`のスナップショットを受け取る。
+- 試合にエントリーしていないオンラインルームの参加者は、ホストか`allowSpectators`の部屋
+  であれば、`GET /api/rooms/{roomId}/match`と同期接続で観戦者と同じ内容を受け取る。
+  それ以外は`match`が`ROOM_STARTED`(HTTP 409)となるため、クライアントは要求せずに
+  開始画面へ戻る。
 - 試合終了後は`phase = "MATCH_ENDED"`と`result`を復元する。
 - 接続が切れたクライアントの送信失敗は他の接続への配信を妨げない。
 

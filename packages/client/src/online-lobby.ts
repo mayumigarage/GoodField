@@ -628,6 +628,8 @@ export type OnlineLobbyMountOptions = {
   onShow?: (room: OnlineRoom) => void;
   onStarted: (snapshot: GameViewState, matchId: string) => void;
   onLeave?: () => void;
+  /** The match started without this viewer and cannot be watched. */
+  onShutOut?: (message: string) => void;
   onOpenDebugPlayer?: () => void;
   onError?: (message: string) => void;
 };
@@ -1102,6 +1104,20 @@ export function mountOnlineLobby(
     updateCount += 1;
     room = nextRoom;
     if (room.status === "STARTED" && room.matchId) {
+      const mayWatch =
+        room.allowSpectators ||
+        room.hostParticipantId === options.participantId ||
+        room.seats.some(
+          (seat) => seat.participantId === options.participantId
+        );
+      if (!mayWatch) {
+        // Asking for the match would be refused on every poll.
+        disposed = true;
+        options.onShutOut?.(
+          "エントリーしていないまま試合が始まりました。この部屋は観戦できません。"
+        );
+        return;
+      }
       void transport.match(room.roomId)
         .then((snapshot) => options.onStarted(snapshot, room.matchId ?? ""))
         .catch(report);

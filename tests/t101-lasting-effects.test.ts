@@ -364,3 +364,10 @@ test("the note for a viewer without a hand spans the hand area", () => {
     /\.gf-hand \.gf-card-list > \.gf-empty \{\s+grid-column: 1 \/ -1;/u
   );
 });
+
+test("a wide row gives the lasting chips their own line", () => {
+  assert.match(
+    BATTLE_SCREEN_STYLES,
+    /@media \(min-width: 701px\), \(orientation: landscape\) \{\s+\.gf-player:has\(\.gf-player__lasting\) \{\s+grid-template-rows: minmax\(0, 1fr\) auto;/u
+  );
+});

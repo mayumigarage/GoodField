@@ -1352,11 +1352,14 @@ export class OnlineRoomService {
           ).toISOString();
           room.deleteAt = room.expiresAt;
           for (const participant of room.participants.values()) {
-            const runtimeParticipant = created.participants.find(
-              ({ displayName, controller }) =>
-                controller === "HUMAN" &&
-                displayName === participant.displayName
-            );
+            // Someone who left frees the name; its new owner's seat is not theirs.
+            const runtimeParticipant = participant.leftAt === null
+              ? created.participants.find(
+                  ({ displayName, controller }) =>
+                    controller === "HUMAN" &&
+                    displayName === participant.displayName
+                )
+              : undefined;
             participant.matchPlayerId =
               runtimeParticipant?.playerId ?? null;
           }
@@ -1489,10 +1492,15 @@ export class OnlineRoomService {
     const participant = session.participantId
       ? room.participants.get(session.participantId)
       : null;
+    // Not entered when the match started: the host always watches, the others
+    // only where the room admits spectators.
     if (
       participant &&
       !participant.matchPlayerId &&
-      participant.participantId === room.hostParticipantId
+      (
+        participant.participantId === room.hostParticipantId ||
+        room.allowSpectators
+      )
     ) {
       return {
         matchId: room.matchId,

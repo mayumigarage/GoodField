@@ -969,6 +969,9 @@ export function mountGoodFieldBrowserApp(
       onLeave() {
         showStart();
       },
+      onShutOut(message) {
+        showStart(message);
+      },
       ...(!["127.0.0.1", "localhost"].includes(locationObject.hostname)
         ? {}
         : {
