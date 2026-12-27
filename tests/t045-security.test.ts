@@ -154,6 +154,7 @@ test("T-045 bounds identifiers, selection count, request bytes, and rate", async
   const invoke = async (payload: string) => {
     const request = Readable.from([payload]) as unknown as IncomingMessage;
     request.method = "POST";
+    request.headers = {};
     request.url = `/matches/${created.state.matchId}/commands`;
     const headers = new Map<string, string>();
     let responseBody = "";

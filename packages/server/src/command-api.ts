@@ -9,6 +9,7 @@ import type {
   GameCommand,
   MatchState
 } from "../../shared/src/model.ts";
+import { CUSTOM_CARDS_HEADER } from "../../shared/src/protocol.ts";
 import type {
   GameCommandApiFailure,
   GameCommandApiResponse
@@ -24,7 +25,7 @@ import type {
   OperationalAuditLog,
   PersistedMatch
 } from "./persistence.ts";
-import { projectGameView } from "./projection.ts";
+import { omitCustomCards, projectGameView } from "./projection.ts";
 import {
   FixedWindowRateLimiter,
   isSafeIdentifier,
@@ -781,6 +782,12 @@ export function createGameCommandHttpHandler(
       return;
     }
     const result = api.execute({ authenticatedPlayerId, matchId, body });
-    writeJson(response, httpStatus(result), result);
+    writeJson(
+      response,
+      httpStatus(result),
+      result.snapshot && request.headers[CUSTOM_CARDS_HEADER] === "known"
+        ? { ...result, snapshot: omitCustomCards(result.snapshot) }
+        : result
+    );
   };
 }

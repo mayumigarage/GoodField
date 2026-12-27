@@ -7,6 +7,7 @@ import type {
   EndTimeThreshold,
   GameCommand
 } from "../../shared/src/model.ts";
+import { CUSTOM_CARDS_HEADER } from "../../shared/src/protocol.ts";
 import type {
   GameCommandApiResponse,
   GameViewState,
@@ -207,6 +208,50 @@ export function createLocalMatchTransport(
   };
 }
 
+/**
+ * The custom cards of the match on screen. The server sends them once per
+ * connection; every view goes through `restore` before it is shown.
+ */
+export function createCustomCardKeeper(): {
+  holds(matchId: string): boolean;
+  /** The complete view, or null when its custom cards were never received. */
+  restore(view: GameViewState): GameViewState | null;
+} {
+  let held: Required<Pick<GameViewState, "matchId" | "customCards">> | null =
+    null;
+  return {
+    holds: (matchId) => held?.matchId === matchId,
+    restore(view) {
+      if (view.customCards) {
+        held = { matchId: view.matchId, customCards: view.customCards };
+      }
+      if (!view.customCardsOmitted) return view;
+      if (held?.matchId !== view.matchId) return null;
+      const { customCardsOmitted: _omitted, ...rest } = view;
+      return { ...rest, customCards: held.customCards };
+    }
+  };
+}
+
+/** Tells the server which command answers can do without the custom cards. */
+export function fetchKeepingCustomCards(
+  holds: (matchId: string) => boolean,
+  fetcher: FetchLike = fetch
+): FetchLike {
+  return (input, init) => {
+    const matchId =
+      typeof input === "string"
+        ? /^\/api\/matches\/([^/]+)\/commands$/u.exec(input)?.[1]
+        : undefined;
+    if (matchId === undefined || !holds(decodeURIComponent(matchId))) {
+      return fetcher(input, init);
+    }
+    const headers = new Headers(init?.headers);
+    headers.set(CUSTOM_CARDS_HEADER, "known");
+    return fetcher(input, { ...init, headers });
+  };
+}
+
 export function parseStoredLocalActor(
   value: string | null
 ): LocalActorCredential | null {
@@ -363,9 +408,12 @@ export function mountGoodFieldBrowserApp(
     ((url: string, target: string) =>
       documentObject.defaultView?.open(url, target));
   const storage = options.storage ?? window.localStorage;
-  const transport = options.transport ?? createLocalMatchTransport();
+  const customCards = createCustomCardKeeper();
+  const fetchWithKnownCards = fetchKeepingCustomCards(customCards.holds);
+  const transport =
+    options.transport ?? createLocalMatchTransport(fetchWithKnownCards);
   const onlineTransport =
-    options.onlineTransport ?? createOnlineRoomTransport();
+    options.onlineTransport ?? createOnlineRoomTransport(fetchWithKnownCards);
   const createWebSocket =
     options.createWebSocket ??
     ((url, protocols) => new WebSocket(url, protocols));
@@ -476,17 +524,22 @@ export function mountGoodFieldBrowserApp(
       ]
     );
     socket = realtimeSocket;
+    let lastEventSeq = activeCredential.lastEventSeq;
+    const synchronize = (): void =>
+      realtimeSocket.send(JSON.stringify({
+        type: "SYNC_MATCH",
+        matchId: activeCredential.matchId,
+        lastEventSeq,
+        keepsCustomCards: true
+      }));
     realtimeSocket.addEventListener("open", () => {
       if (socket !== realtimeSocket) return;
       reconnectAttempt = 0;
       clearNotice();
-      realtimeSocket.send(JSON.stringify({
-        type: "SYNC_MATCH",
-        matchId: activeCredential.matchId,
-        lastEventSeq: activeCredential.lastEventSeq
-      }));
+      synchronize();
     });
     realtimeSocket.addEventListener("message", (event) => {
+      if (socket !== realtimeSocket) return;
       let message: unknown;
       try {
         message = JSON.parse(String(event.data)) as unknown;
@@ -508,16 +561,24 @@ export function mountGoodFieldBrowserApp(
         );
         return;
       }
-      const realtime = message as RealtimeMatchMessage;
+      const received = message as RealtimeMatchMessage;
       if (
         (
-          realtime.type !== "EVENT_BATCH" &&
-          realtime.type !== "FULL_SNAPSHOT"
+          received.type !== "EVENT_BATCH" &&
+          received.type !== "FULL_SNAPSHOT"
         ) ||
-        realtime.matchId !== activeCredential.matchId
+        received.matchId !== activeCredential.matchId
       ) {
         return;
       }
+      const snapshot = customCards.restore(received.snapshot);
+      if (!snapshot) {
+        // The answer to a new synchronization has the custom cards.
+        synchronize();
+        return;
+      }
+      const realtime = { ...received, snapshot };
+      lastEventSeq = realtime.eventSeq;
       credential = {
         ...activeCredential,
         lastEventSeq: realtime.eventSeq
@@ -564,17 +625,22 @@ export function mountGoodFieldBrowserApp(
       "goodfield"
     );
     socket = realtimeSocket;
+    let lastEventSeq = activeCredential.lastEventSeq;
+    const synchronize = (): void =>
+      realtimeSocket.send(JSON.stringify({
+        type: "SYNC_MATCH",
+        matchId: activeCredential.matchId,
+        lastEventSeq,
+        keepsCustomCards: true
+      }));
     realtimeSocket.addEventListener("open", () => {
       if (socket !== realtimeSocket || !activeCredential.matchId) return;
       reconnectAttempt = 0;
       clearNotice();
-      realtimeSocket.send(JSON.stringify({
-        type: "SYNC_MATCH",
-        matchId: activeCredential.matchId,
-        lastEventSeq: activeCredential.lastEventSeq
-      }));
+      synchronize();
     });
     realtimeSocket.addEventListener("message", (event) => {
+      if (socket !== realtimeSocket) return;
       let message: unknown;
       try {
         message = JSON.parse(String(event.data)) as unknown;
@@ -596,16 +662,24 @@ export function mountGoodFieldBrowserApp(
         );
         return;
       }
-      const realtime = message as RealtimeMatchMessage;
+      const received = message as RealtimeMatchMessage;
       if (
         (
-          realtime.type !== "EVENT_BATCH" &&
-          realtime.type !== "FULL_SNAPSHOT"
+          received.type !== "EVENT_BATCH" &&
+          received.type !== "FULL_SNAPSHOT"
         ) ||
-        realtime.matchId !== activeCredential.matchId
+        received.matchId !== activeCredential.matchId
       ) {
         return;
       }
+      const snapshot = customCards.restore(received.snapshot);
+      if (!snapshot) {
+        // The answer to a new synchronization has the custom cards.
+        synchronize();
+        return;
+      }
+      const realtime = { ...received, snapshot };
+      lastEventSeq = realtime.eventSeq;
       onlineCredential = {
         ...activeCredential,
         lastEventSeq: realtime.eventSeq
@@ -658,6 +732,7 @@ export function mountGoodFieldBrowserApp(
     activeCredential: LocalActorCredential
   ): void => {
     stopBattle();
+    customCards.restore(snapshot);
     onlineCredential = null;
     saveOnlineCredential();
     credential = activeCredential;
@@ -682,12 +757,14 @@ export function mountGoodFieldBrowserApp(
           const sentFrom = battle;
           void transport.sendCommand(commandCredential, command)
             .then((response) => {
+              const view =
+                response.snapshot && customCards.restore(response.snapshot);
               if (response.ok) {
                 clearNotice();
-                sentFrom?.updateView(response.snapshot);
+                if (view) sentFrom?.updateView(view);
                 return;
               }
-              sentFrom?.rejectCommand(response.snapshot);
+              sentFrom?.rejectCommand(view);
               renderNotice(response.message, "error");
             })
             .catch((error: unknown) => {
@@ -713,6 +790,7 @@ export function mountGoodFieldBrowserApp(
     hiddenBrawl = false
   ): void => {
     stopBattle();
+    customCards.restore(snapshot);
     credential = null;
     saveCredential();
     onlineCredential = activeCredential;
@@ -754,12 +832,14 @@ export function mountGoodFieldBrowserApp(
             current.csrfToken,
             command
           ).then((response) => {
+            const view =
+              response.snapshot && customCards.restore(response.snapshot);
             if (response.ok) {
               clearNotice();
-              sentFrom?.updateView(response.snapshot);
+              if (view) sentFrom?.updateView(view);
               return;
             }
-            sentFrom?.rejectCommand(response.snapshot);
+            sentFrom?.rejectCommand(view);
             renderNotice(response.message, "error");
           }).catch((error: unknown) => {
             // The realtime stream still brings the result if it did arrive.

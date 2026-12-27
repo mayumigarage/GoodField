@@ -646,6 +646,13 @@ function pendingTradeView(state: MatchState): PendingTradeView | null {
     : null;
 }
 
+/** The same view for a client that keeps the custom cards of the match. */
+export function omitCustomCards(view: GameViewState): GameViewState {
+  if (!view.customCards) return view;
+  const { customCards: _known, ...rest } = view;
+  return { ...rest, customCardsOmitted: true };
+}
+
 export function projectGameView(
   state: MatchState,
   viewerPlayerId: string | null

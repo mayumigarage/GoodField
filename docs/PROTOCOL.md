@@ -36,6 +36,8 @@ type CommandBase = {
 - 同じ`commandId`で内容が異なる場合は`DUPLICATE_COMMAND_CONFLICT`とする。
 - `expectedRevision`が最新状態と異なる場合は適用せず、最新スナップショットを返す。
 - 成功応答は最新の`eventSeq`と、呼び出したプレイヤー向けスナップショットを含む。
+- 要求に`x-goodfield-custom-cards: known`を付けると、応答のスナップショットは`customCards`を
+  省く(6章)。その試合の定義を持っているときだけ付ける。
 
 ## 3. 再接続要求
 
@@ -44,11 +46,13 @@ type MatchSyncRequest = {
   type: "SYNC_MATCH";
   matchId: string;
   lastEventSeq: number | null;
+  keepsCustomCards?: boolean;
 };
 ```
 
 初回接続では`lastEventSeq = null`、再接続では最後に同期済みのグローバル
 `eventSeq`を送る。負数、非整数、未知の追加フィールドは拒否する。
+`keepsCustomCards`は、受け取った`customCards`をクライアントが持ち続けることを示す(6章)。
 
 ## 4. 差分同期
 
@@ -98,6 +102,11 @@ type RealtimeFullSnapshot = {
 原子的なリソース変化、授与、復活、昇天、切断、試合終了に関する直近の重要イベント
 だけを最大12件返す。現行のインメモリ履歴上限は1試合512イベントとする。
 
+12件の先頭が自作カードの効果の結果の途中になるときは、その効果の始まり
+(`CUSTOM_EFFECT_TRIGGERED`、または効果への応答を求める`ATTACK_CREATED`)までさかのぼり、
+最大24件とする。24件に収まらない効果は、原因が分からない結果だけを見せないよう、残りの結果も
+送らず、次の区切りから始める。区切りがなければ`recentEvents`は空になる。
+
 ## 6. 公開範囲
 
 | `visibility.scope` | 配信先 |
@@ -119,6 +128,18 @@ type RealtimeFullSnapshot = {
 誰が持っているかは含まない。自作カードがない試合では項目自体を省く。`cards`に入っていない
 下書きは含めない。クライアントは`custom-`で始まるIDをこの一覧だけで解決し、別の試合の
 定義を使わない。20件で、効果がなければ最大約4.6KB、効果つき(版3)なら最大約41KBになる。
+
+定義は試合中に変わらないため、持ち続けると伝えたクライアントには繰り返し送らない。
+
+- `keepsCustomCards: true`で同期した接続では、`SYNC_MATCH`への最初の応答と、すべての
+  `FULL_SNAPSHOT`に定義を付け、その後の`EVENT_BATCH`では省く。再接続や取りこぼしの後も、
+  新しい同期の最初の応答で必ず届く。
+- 試合の作成、参加、復元、観戦のHTTP応答は常に定義を付ける。
+- 省いたスナップショットは`customCards`の代わりに`customCardsOmitted: true`を持つ。
+  自作カードがない試合では、どちらも付かない。
+- クライアントは受信直後に、同じ`matchId`で受け取った定義を補ってから使う。定義を持って
+  いなければ描画せず、同じ接続で`SYNC_MATCH`を送り直す。
+- 指定がないクライアントには、これまでどおり毎回定義を送る。
 
 ## 7. 状態復元
 

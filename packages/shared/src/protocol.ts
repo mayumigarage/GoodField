@@ -149,6 +149,11 @@ export type GameViewState = {
    * Absent when there are none.
    */
   customCards?: CustomCard[];
+  /**
+   * Set instead of `customCards` when the match has some, but the receiver said
+   * that it keeps the ones it was sent before. They never change in a match.
+   */
+  customCardsOmitted?: true;
   revision: number;
   phase: GamePhase;
   gfCount: number;
@@ -191,6 +196,12 @@ export type GameCommandApiFailure = {
   snapshot: GameViewState | null;
 };
 
+/**
+ * A command request with this header set to `known` gets a view without the
+ * custom cards, because the client keeps those of this match.
+ */
+export const CUSTOM_CARDS_HEADER = "x-goodfield-custom-cards";
+
 export type GameCommandApiResponse =
   | GameCommandApiSuccess
   | GameCommandApiFailure;
@@ -216,6 +227,11 @@ export type MatchSyncRequest = {
   type: "SYNC_MATCH";
   matchId: string;
   lastEventSeq: number | null;
+  /**
+   * The client keeps the custom cards of the match. The first answer and every
+   * full snapshot still have them, later event batches do not.
+   */
+  keepsCustomCards?: boolean;
 };
 
 export type RealtimeViewer =

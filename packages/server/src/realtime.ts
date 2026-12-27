@@ -11,6 +11,7 @@ import type {
   RealtimeViewer
 } from "../../shared/src/protocol.ts";
 import {
+  omitCustomCards,
   projectDomainEvent,
   projectGameView
 } from "./projection.ts";
@@ -49,6 +50,7 @@ const IMPORTANT_REPLAY_EVENT_TYPES = new Set<DomainEvent["type"]>([
 
 type RealtimeSubscriber = {
   viewer: RealtimeViewer;
+  keepsCustomCards: boolean;
   eventSeq: number;
   send: (message: RealtimeMatchMessage) => void;
 };
@@ -154,6 +156,73 @@ function isImportantReplayEvent(event: DomainEvent): boolean {
   return IMPORTANT_REPLAY_EVENT_TYPES.has(event.type);
 }
 
+/** An effect of a custom card begins, or somebody is asked to answer one. */
+function startsCustomEffect(event: DomainEvent): boolean {
+  return (
+    event.type === "CUSTOM_EFFECT_TRIGGERED" ||
+    (event.type === "ATTACK_CREATED" &&
+      event.deferredTargetedCardEffect?.kind === "CUSTOM_EFFECT")
+  );
+}
+
+/** What the client no longer shows as a result of the effect before it. */
+const CUSTOM_EFFECT_BOUNDARY_TYPES = new Set<DomainEvent["type"]>([
+  "TURN_OPENED",
+  "ACTION_DECLARED",
+  "ATTACK_CREATED",
+  "HIT_ROLLED",
+  "DAMAGE_APPLIED",
+  "TRADE_OFFERED",
+  "TRADE_PAYMENT_COLLECTED",
+  "POST_TURN_AUTOMATIC_EFFECTS_STARTED",
+  "GUARDIAN_CHECKED",
+  "GUARDIAN_ACTION_SELECTED",
+  "PHENOMENON_SELECTED",
+  "CONFUSION_ACTIONS_STARTED",
+  "CONFUSION_ACTION_SELECTED",
+  "CONFUSION_ACTION_COMPLETED",
+  "MATCH_ENDED"
+]);
+
+function endsCustomEffect(event: DomainEvent): boolean {
+  return (
+    CUSTOM_EFFECT_BOUNDARY_TYPES.has(event.type) ||
+    (event.type === "GRANT_REQUESTED" &&
+      event.obligation.reason !== "CARD_EFFECT")
+  );
+}
+
+/**
+ * The latest important events. When they would begin among the results of a
+ * custom effect, they go back to its beginning, up to twice the limit. The
+ * results of a longer effect are left out, as nobody could tell their cause.
+ */
+function recentImportantEvents(
+  history: readonly DomainEvent[],
+  limit: number
+): DomainEvent[] {
+  const important = history.filter(isImportantReplayEvent);
+  const recent = important.slice(-limit);
+  const [first] = recent;
+  if (!first) return recent;
+  const firstIndex = history.indexOf(first);
+  const sourceIndex = history.findLastIndex(
+    (event, index) =>
+      index <= firstIndex &&
+      (startsCustomEffect(event) || endsCustomEffect(event))
+  );
+  const source = history[sourceIndex];
+  if (!source || source === first || !startsCustomEffect(source)) return recent;
+  const complete = important.slice(important.indexOf(source));
+  if (complete.length <= limit * 2) return complete;
+  const next = history
+    .slice(firstIndex)
+    .find((event) => startsCustomEffect(event) || endsCustomEffect(event));
+  return next
+    ? recent.filter(({ eventSeq }) => eventSeq >= next.eventSeq)
+    : [];
+}
+
 function assertSafeRealtimePayload(value: unknown): void {
   assertNoServerSecrets(value);
 }
@@ -165,7 +234,8 @@ export function parseMatchSyncRequest(
   if (serializedByteLength(value) > MAX_REALTIME_REQUEST_BYTES) return null;
   if (
     Object.keys(value).some(
-      (key) => !["type", "matchId", "lastEventSeq"].includes(key)
+      (key) =>
+        !["type", "matchId", "lastEventSeq", "keepsCustomCards"].includes(key)
     )
   ) {
     return null;
@@ -174,14 +244,19 @@ export function parseMatchSyncRequest(
     value.type !== "SYNC_MATCH" ||
     !isSafeIdentifier(value.matchId) ||
     (value.lastEventSeq !== null &&
-      !isNonNegativeInteger(value.lastEventSeq))
+      !isNonNegativeInteger(value.lastEventSeq)) ||
+    (value.keepsCustomCards !== undefined &&
+      typeof value.keepsCustomCards !== "boolean")
   ) {
     return null;
   }
   return {
     type: "SYNC_MATCH",
     matchId: value.matchId,
-    lastEventSeq: value.lastEventSeq
+    lastEventSeq: value.lastEventSeq,
+    ...(value.keepsCustomCards === undefined
+      ? {}
+      : { keepsCustomCards: value.keepsCustomCards })
   };
 }
 
@@ -266,7 +341,9 @@ export class RealtimeMatchHub {
         channel,
         subscriber.viewer,
         subscriber.eventSeq,
-        newEvents
+        newEvents,
+        // The first message of the subscription had them.
+        subscriber.keepsCustomCards
       );
       try {
         subscriber.send(message);
@@ -373,6 +450,7 @@ export class RealtimeMatchHub {
     if (!channel) return () => {};
     const subscriber: RealtimeSubscriber = {
       viewer: input.viewer,
+      keepsCustomCards: input.request.keepsCustomCards ?? false,
       eventSeq: initial.eventSeq,
       send: input.send
     };
@@ -386,18 +464,17 @@ export class RealtimeMatchHub {
     channel: MatchChannel,
     viewer: RealtimeViewer,
     afterEventSeq: number,
-    events: readonly DomainEvent[]
+    events: readonly DomainEvent[],
+    customCardsKnown = false
   ): RealtimeEventBatch {
+    const snapshot = projectGameView(channel.state, viewerPlayerId(viewer));
     const message: RealtimeEventBatch = {
       type: "EVENT_BATCH",
       matchId: channel.state.matchId,
       afterEventSeq,
       eventSeq: channel.state.eventSequence,
       events: projectEvents(events, viewer),
-      snapshot: projectGameView(
-        channel.state,
-        viewerPlayerId(viewer)
-      ),
+      snapshot: customCardsKnown ? omitCustomCards(snapshot) : snapshot,
       serverTime: this.#clock()
     };
     assertSafeRealtimePayload(message);
@@ -409,9 +486,10 @@ export class RealtimeMatchHub {
     viewer: RealtimeViewer,
     reason: RealtimeFullSnapshot["reason"]
   ): RealtimeFullSnapshot {
-    const importantEvents = channel.history
-      .filter(isImportantReplayEvent)
-      .slice(-this.#recentImportantEventLimit);
+    const importantEvents = recentImportantEvents(
+      channel.history,
+      this.#recentImportantEventLimit
+    );
     const message: RealtimeFullSnapshot = {
       type: "FULL_SNAPSHOT",
       matchId: channel.state.matchId,
