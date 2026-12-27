@@ -9,6 +9,8 @@ import type {
   GameCommand,
   MatchState
 } from "../../shared/src/model.ts";
+import { grantableCustomCards } from "../../shared/src/deck-preset.ts";
+import type { DeckPreset } from "../../shared/src/deck-preset.ts";
 import { CUSTOM_CARDS_HEADER } from "../../shared/src/protocol.ts";
 import type {
   GameCommandApiFailure,
@@ -325,6 +327,31 @@ function cloneResponse(response: GameCommandApiResponse): GameCommandApiResponse
   return structuredClone(response);
 }
 
+// The custom cards are the same in every response of a match and can be large,
+// so a response is kept for resends without them.
+function retainedResponse(
+  response: GameCommandApiResponse
+): GameCommandApiResponse {
+  return cloneResponse(
+    response.snapshot
+      ? { ...response, snapshot: omitCustomCards(response.snapshot) }
+      : response
+  );
+}
+
+function resentResponse(
+  retained: GameCommandApiResponse,
+  deck: DeckPreset
+): GameCommandApiResponse {
+  const response = cloneResponse(retained);
+  if (!response.snapshot?.customCardsOmitted) return response;
+  const { customCardsOmitted: _omitted, ...view } = response.snapshot;
+  return {
+    ...response,
+    snapshot: { ...view, ...grantableCustomCards(deck) }
+  };
+}
+
 function commandFailure(
   code: GameCommandApiFailure["code"],
   message: string,
@@ -446,6 +473,18 @@ export class GameCommandApi {
     return this.#matches.get(matchId) ?? null;
   }
 
+  /** The size as JSON of the responses kept for resends of one match. */
+  retainedResponseBytes(matchId: string): number {
+    const prefix = `${matchId}\u0000`;
+    let bytes = 0;
+    for (const [key, { response }] of this.#responses) {
+      if (key.startsWith(prefix)) {
+        bytes += Buffer.byteLength(JSON.stringify(response));
+      }
+    }
+    return bytes;
+  }
+
   execute(input: ExecuteGameCommandInput): GameCommandApiResponse {
     const state = this.#matches.get(input.matchId) ?? null;
     if (!input.authenticatedPlayerId) {
@@ -515,7 +554,7 @@ export class GameCommandApi {
     const cached = this.#responses.get(key);
     if (cached) {
       if (cached.fingerprint === fingerprint) {
-        return cloneResponse(cached.response);
+        return resentResponse(cached.response, state.deck);
       }
       return this.#rejectedCommand(
         "DUPLICATE_COMMAND_CONFLICT",
@@ -566,9 +605,11 @@ export class GameCommandApi {
         this.#notifyMatchEvents(result.state, result.events);
       }
     }
-    const stored = cloneResponse(response);
-    this.#responses.set(key, { fingerprint, response: stored });
-    return cloneResponse(stored);
+    this.#responses.set(key, {
+      fingerprint,
+      response: retainedResponse(response)
+    });
+    return cloneResponse(response);
   }
 
   #rejectedCommand(
