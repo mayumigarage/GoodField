@@ -3,7 +3,8 @@ import type {
   CardDefinition,
   CardTextCatalog,
   EffectInstruction,
-  Element
+  Element,
+  SpecialEffectOperation
 } from "./card-types.ts";
 import {
   CARD_DEFINITIONS_BY_ID,
@@ -51,22 +52,118 @@ export const CUSTOM_CARD_ELEMENTS = {
   GOODS: ["PHYSICAL"]
 } as const satisfies Record<string, readonly Element[]>;
 
+/** The forms that work without specials. */
 export const CUSTOM_MIRACLE_FORMS = ["ATTACK", "EFFECT"] as const;
+/** The forms that consist of specials: answers to attacks, or help for one. */
+export const CUSTOM_SPECIAL_MIRACLE_FORMS = ["DEFENSE", "SUPPORT"] as const;
+const ALL_MIRACLE_FORMS = [
+  ...CUSTOM_MIRACLE_FORMS,
+  ...CUSTOM_SPECIAL_MIRACLE_FORMS
+] as const;
 export const CUSTOM_MIRACLE_MP_COST = { min: 2, max: 30 } as const;
 export const CUSTOM_MIRACLE_ELEMENTS = {
   ATTACK: CUSTOM_CARD_ELEMENTS.WEAPON,
-  EFFECT: ["PHYSICAL"]
+  EFFECT: ["PHYSICAL"],
+  DEFENSE: ["PHYSICAL"],
+  SUPPORT: ["PHYSICAL"]
 } as const satisfies Record<CustomMiracleForm, readonly Element[]>;
+
+export const MAX_CUSTOM_CARD_SPECIALS = 3;
+/**
+ * The effects of standard cards that a custom card can have (docs/CARD_SCHEMA.md
+ * 9.10), in the order in which every card keeps them. It follows the rules: an
+ * attack is filtered before it is stopped, and a hand is redrawn after that.
+ */
+export const CUSTOM_CARD_SPECIALS = [
+  "ATTACK_TWICE",
+  "DOUBLE_ATTACK",
+  "ATTACK_EVERY_ENEMY",
+  "ABSORB_HP",
+  "DEAL_SAME_DAMAGE",
+  "CUT_COST",
+  "SET_ELEMENT",
+  "FILTER_ATTACK_ELEMENT",
+  "BLOCK_WEAPON",
+  "REFLECT_WEAPON",
+  "BOUNCE_WEAPON",
+  "BLOCK_MIRACLE",
+  "REFLECT_MIRACLE",
+  "BOUNCE_MIRACLE",
+  "REFLECT_ANYTHING",
+  "REDRAW_HAND",
+  "CALL_PHENOMENON"
+] as const satisfies readonly (SpecialEffectOperation | "SET_ELEMENT")[];
+export type CustomCardSpecial = (typeof CUSTOM_CARD_SPECIALS)[number];
+
+/** A card has at most one of these. */
+export const CUSTOM_WEAPON_ANSWERS = [
+  "BLOCK_WEAPON",
+  "REFLECT_WEAPON",
+  "BOUNCE_WEAPON"
+] as const satisfies readonly CustomCardSpecial[];
+/** A card has at most one of these. */
+export const CUSTOM_MIRACLE_ANSWERS = [
+  "BLOCK_MIRACLE",
+  "REFLECT_MIRACLE",
+  "BOUNCE_MIRACLE"
+] as const satisfies readonly CustomCardSpecial[];
+
+/** The specials each kind of card can have. */
+export const CUSTOM_CARD_SPECIALS_BY_KIND: Readonly<
+  Record<CustomCardKind, readonly CustomCardSpecial[]>
+> = {
+  WEAPON: [
+    "ATTACK_TWICE",
+    "DOUBLE_ATTACK",
+    "ATTACK_EVERY_ENEMY",
+    "ABSORB_HP",
+    "DEAL_SAME_DAMAGE",
+    "CUT_COST",
+    "SET_ELEMENT",
+    ...CUSTOM_WEAPON_ANSWERS,
+    ...CUSTOM_MIRACLE_ANSWERS
+  ],
+  ARMOR: [
+    "CUT_COST",
+    "FILTER_ATTACK_ELEMENT",
+    ...CUSTOM_WEAPON_ANSWERS,
+    ...CUSTOM_MIRACLE_ANSWERS,
+    "REFLECT_ANYTHING",
+    "REDRAW_HAND"
+  ],
+  GOODS: ["CUT_COST", "CALL_PHENOMENON"],
+  ATTACK_MIRACLE: [
+    "ATTACK_TWICE",
+    "DOUBLE_ATTACK",
+    "ATTACK_EVERY_ENEMY",
+    "ABSORB_HP",
+    "DEAL_SAME_DAMAGE"
+  ],
+  EFFECT_MIRACLE: [],
+  DEFENSE_MIRACLE: [
+    ...CUSTOM_WEAPON_ANSWERS,
+    ...CUSTOM_MIRACLE_ANSWERS,
+    "REFLECT_ANYTHING"
+  ],
+  SUPPORT_MIRACLE: ["DOUBLE_ATTACK", "ATTACK_EVERY_ENEMY"]
+};
+
+/** The elements that an additive weapon can give to the whole attack. */
+export const CUSTOM_SET_ELEMENTS = [
+  "FIRE",
+  "WATER",
+  "WOOD",
+  "EARTH"
+] as const satisfies readonly Element[];
 
 const CUSTOM_CARD_ID_PATTERN = /^custom-[a-z0-9]{1,24}$/u;
 
 export type CustomCardCategory = keyof typeof CUSTOM_CARD_ELEMENTS;
-export type CustomMiracleForm = (typeof CUSTOM_MIRACLE_FORMS)[number];
+export type CustomMiracleForm = (typeof ALL_MIRACLE_FORMS)[number];
 /** What decides the fields and the moments of a card. */
 export type CustomCardKind =
   | CustomCardCategory
-  | "ATTACK_MIRACLE"
-  | "EFFECT_MIRACLE";
+  | `${CustomMiracleForm}_MIRACLE`;
 
 type CustomCardOf<C extends CustomCardCategory, Fields> = {
   /** Unique only within its deck: another deck may use it differently. */
@@ -75,6 +172,8 @@ type CustomCardOf<C extends CustomCardCategory, Fields> = {
   category: C;
   element: (typeof CUSTOM_CARD_ELEMENTS)[C][number];
   price: number;
+  /** Only in a schemaVersion 3 deck; absent, never empty, without any. */
+  specials?: CustomCardSpecial[];
   /** Required in a schemaVersion 3 deck and absent from a version 2 one. */
   effects?: CustomEffect[];
   /** Like `effects`. The SHA-256 of the picture, or null for the common art. */
@@ -90,7 +189,10 @@ export type CustomWeapon = CustomCardOf<"WEAPON", {
   calamity: Calamity | null;
 }>;
 
-export type CustomArmor = CustomCardOf<"ARMOR", { defense: number }>;
+export type CustomArmor = CustomCardOf<"ARMOR", {
+  /** 0 only for armor that stops, sends back or filters an attack. */
+  defense: number;
+}>;
 
 export type CustomGoods = CustomCardOf<"GOODS", {
   hp: number;
@@ -104,8 +206,12 @@ type CustomMiracleOf<F extends CustomMiracleForm, Fields> = {
   category: "MIRACLE";
   element: (typeof CUSTOM_MIRACLE_ELEMENTS)[F][number];
   mpCost: number;
-  /** An attack like that of a weapon, or only the assembled effects. */
+  /**
+   * An attack like that of a weapon, only the assembled effects, an answer to
+   * attacks, or help for the attack of another card.
+   */
   form: F;
+  specials?: CustomCardSpecial[];
   effects: CustomEffect[];
   imageId: string | null;
 } & Fields;
@@ -116,7 +222,8 @@ export type CustomMiracle =
       "ATTACK",
       Pick<CustomWeapon, "attack" | "hitRate" | "calamity">
     >
-  | CustomMiracleOf<"EFFECT", unknown>;
+  | CustomMiracleOf<"EFFECT", unknown>
+  | CustomMiracleOf<"DEFENSE" | "SUPPORT", { specials: CustomCardSpecial[] }>;
 
 /** A card made by a player from fixed fields, never from raw instructions. */
 export type CustomCard =
@@ -153,6 +260,19 @@ export type CustomCardIssueCode =
   | "CUSTOM_IMAGE_ID"
   | "CUSTOM_MP_COST"
   | "CUSTOM_FORM"
+  | "CUSTOM_SPECIALS_NOT_ARRAY"
+  | "CUSTOM_SPECIAL_COUNT"
+  | "CUSTOM_SPECIAL_UNKNOWN"
+  | "CUSTOM_SPECIAL_DUPLICATED"
+  | "CUSTOM_SPECIAL_CATEGORY"
+  | "CUSTOM_SPECIAL_REQUIRED"
+  | "CUSTOM_SPECIAL_CONFLICT"
+  | "CUSTOM_SPECIAL_COST_REDRAW"
+  | "CUSTOM_SPECIAL_HIT_RATE"
+  | "CUSTOM_SPECIAL_ELEMENT"
+  | "CUSTOM_SPECIAL_REFLECT_ANYTHING"
+  | "CUSTOM_SPECIAL_NO_DEFENSE_EFFECTS"
+  | "CUSTOM_SPECIAL_ALONE"
   | CustomEffectIssueCode;
 
 /**
@@ -184,9 +304,11 @@ const FIELD_KEYS: Readonly<Record<CustomCardKind, readonly string[]>> = {
   ATTACK_MIRACLE: [
     ...BASE_KEYS, "mpCost", "form", "attack", "hitRate", "calamity"
   ],
-  EFFECT_MIRACLE: [...BASE_KEYS, "mpCost", "form"]
+  EFFECT_MIRACLE: [...BASE_KEYS, "mpCost", "form"],
+  DEFENSE_MIRACLE: [...BASE_KEYS, "mpCost", "form"],
+  SUPPORT_MIRACLE: [...BASE_KEYS, "mpCost", "form"]
 };
-const EFFECT_FIELD_KEYS = ["effects", "imageId"] as const;
+const EFFECT_FIELD_KEYS = ["effects", "imageId", "specials"] as const;
 
 const TEXTS: CardTextCatalog = JA_CARD_TEXT;
 
@@ -264,15 +386,29 @@ function checkWeapon(
   return { attack, additive, hitRate, calamity };
 }
 
+/** Whether armor with these specials is of use without a defense value. */
+function worksWithoutDefense(specials: readonly CustomCardSpecial[]): boolean {
+  return (
+    specials.includes("FILTER_ATTACK_ELEMENT") ||
+    specials.includes("REFLECT_ANYTHING") ||
+    CUSTOM_WEAPON_ANSWERS.some((answer) => specials.includes(answer)) ||
+    CUSTOM_MIRACLE_ANSWERS.some((answer) => specials.includes(answer))
+  );
+}
+
 function checkArmor(
   value: Record<string, unknown>,
-  report: Report
+  report: Report,
+  specials: readonly CustomCardSpecial[]
 ): Pick<CustomArmor, "defense"> | null {
   const defense = ownValue(value, "defense");
-  if (isIntegerBetween(defense, 1, MAX_CUSTOM_CARD_POWER)) return { defense };
+  const minimum = worksWithoutDefense(specials) ? 0 : 1;
+  if (isIntegerBetween(defense, minimum, MAX_CUSTOM_CARD_POWER)) {
+    return { defense };
+  }
   report(
     "CUSTOM_DEFENSE",
-    `.defense must be an integer from 1 to ${MAX_CUSTOM_CARD_POWER}`
+    `.defense must be an integer from ${minimum} to ${MAX_CUSTOM_CARD_POWER}`
   );
   return null;
 }
@@ -312,6 +448,9 @@ function checkMiracle(
   if (!mpCostIsValid) {
     report("CUSTOM_MP_COST", `.mpCost must be an integer from ${min} to ${max}`);
   }
+  if (form === "DEFENSE" || form === "SUPPORT") {
+    return mpCostIsValid ? { mpCost, form } : null;
+  }
   if (form === "EFFECT") {
     if (!hasEffects) {
       report("CUSTOM_NO_EFFECT", " must have at least one effect");
@@ -322,10 +461,152 @@ function checkMiracle(
   return mpCostIsValid && attack ? { mpCost, form, ...attack } : null;
 }
 
+/**
+ * Validates the untrusted `specials` of a card and puts them in their order.
+ * Null means that they could not be read; what they break is only reported.
+ */
+function checkSpecials(
+  value: unknown,
+  kind: CustomCardKind,
+  report: Report
+): CustomCardSpecial[] | null {
+  if (value !== undefined && !Array.isArray(value)) {
+    report("CUSTOM_SPECIALS_NOT_ARRAY", ".specials must be an array");
+    return null;
+  }
+  const values: readonly unknown[] = value ?? [];
+  if (values.length > MAX_CUSTOM_CARD_SPECIALS) {
+    report(
+      "CUSTOM_SPECIAL_COUNT",
+      `.specials must have at most ${MAX_CUSTOM_CARD_SPECIALS} entries`
+    );
+    return null;
+  }
+  const found = new Set<CustomCardSpecial>();
+  let readable = true;
+  for (let index = 0; index < values.length; index += 1) {
+    const special = oneOf(CUSTOM_CARD_SPECIALS, values[index]);
+    if (special === undefined) {
+      report("CUSTOM_SPECIAL_UNKNOWN", `.specials[${index}] is not a special`);
+      readable = false;
+    } else if (found.has(special)) {
+      report("CUSTOM_SPECIAL_DUPLICATED", `.specials[${index}] is duplicated`);
+    } else {
+      if (!CUSTOM_CARD_SPECIALS_BY_KIND[kind].includes(special)) {
+        report(
+          "CUSTOM_SPECIAL_CATEGORY",
+          `.specials[${index}] cannot belong to a card of kind ${kind}`
+        );
+      }
+      found.add(special);
+    }
+  }
+  if (!readable) return null;
+  if (
+    found.size === 0 &&
+    (kind === "DEFENSE_MIRACLE" || kind === "SUPPORT_MIRACLE")
+  ) {
+    report("CUSTOM_SPECIAL_REQUIRED", ".specials must not be empty");
+  }
+  const weaponAnswers = CUSTOM_WEAPON_ANSWERS.filter((answer) =>
+    found.has(answer)
+  ).length;
+  const miracleAnswers = CUSTOM_MIRACLE_ANSWERS.filter((answer) =>
+    found.has(answer)
+  ).length;
+  if (
+    weaponAnswers > 1 ||
+    miracleAnswers > 1 ||
+    (found.has("REFLECT_ANYTHING") && weaponAnswers + miracleAnswers > 0)
+  ) {
+    report(
+      "CUSTOM_SPECIAL_CONFLICT",
+      ".specials must answer weapons and miracles in one way each"
+    );
+  }
+  if (found.has("CUT_COST") && found.has("REDRAW_HAND")) {
+    // Armor that only pays for a miracle would not redraw the hand.
+    report(
+      "CUSTOM_SPECIAL_COST_REDRAW",
+      ".specials cannot have both CUT_COST and REDRAW_HAND"
+    );
+  }
+  return CUSTOM_CARD_SPECIALS.filter((special) => found.has(special));
+}
+
+/** What the specials of a card do not allow in its other fields. */
+function checkSpecialFields(
+  value: Record<string, unknown>,
+  report: Report,
+  kind: CustomCardKind,
+  specials: readonly CustomCardSpecial[],
+  hasEffects: boolean
+): void {
+  const has = (special: CustomCardSpecial): boolean =>
+    specials.includes(special) &&
+    CUSTOM_CARD_SPECIALS_BY_KIND[kind].includes(special);
+  const hitRate = ownValue(value, "hitRate");
+  if (
+    has("ATTACK_EVERY_ENEMY") &&
+    oneOf(CUSTOM_CARD_HIT_RATES, hitRate) !== undefined &&
+    hitRate !== 100
+  ) {
+    // Such an attack is aimed at every enemy already.
+    report(
+      "CUSTOM_SPECIAL_HIT_RATE",
+      ".hitRate must be 100 with ATTACK_EVERY_ENEMY"
+    );
+  }
+  if (
+    has("SET_ELEMENT") &&
+    (ownValue(value, "additive") !== true ||
+      oneOf<Element>(
+        CUSTOM_SET_ELEMENTS,
+        ownValue(value, "element") as Element
+      ) === undefined)
+  ) {
+    report(
+      "CUSTOM_SPECIAL_ELEMENT",
+      ` must be additive and ${CUSTOM_SET_ELEMENTS.join(", ")} with SET_ELEMENT`
+    );
+  }
+  const defense = ownValue(value, "defense");
+  if (kind === "ARMOR" && has("REFLECT_ANYTHING")) {
+    // It always sends the attack back, so nothing else would ever happen.
+    if (defense !== 0 || hasEffects) {
+      report(
+        "CUSTOM_SPECIAL_REFLECT_ANYTHING",
+        " must have defense 0 and no effects with REFLECT_ANYTHING"
+      );
+    }
+  } else if (
+    kind === "ARMOR" &&
+    defense === 0 &&
+    hasEffects &&
+    worksWithoutDefense(specials) &&
+    !has("FILTER_ATTACK_ELEMENT")
+  ) {
+    report(
+      "CUSTOM_SPECIAL_NO_DEFENSE_EFFECTS",
+      " must have no effects without a defense or FILTER_ATTACK_ELEMENT"
+    );
+  }
+  if (
+    kind === "GOODS" &&
+    (has("CUT_COST") || has("CALL_PHENOMENON")) &&
+    (specials.length > 1 ||
+      hasEffects ||
+      ownValue(value, "hp") !== 0 ||
+      ownValue(value, "mp") !== 0 ||
+      ownValue(value, "cure") !== "NONE")
+  ) {
+    report("CUSTOM_SPECIAL_ALONE", " can have nothing else beside its special");
+  }
+}
+
 /** The kind of a finished card. */
 export function customCardKind(card: CustomCard): CustomCardKind {
-  if (card.category !== "MIRACLE") return card.category;
-  return card.form === "ATTACK" ? "ATTACK_MIRACLE" : "EFFECT_MIRACLE";
+  return card.category === "MIRACLE" ? `${card.form}_MIRACLE` : card.category;
 }
 
 /** The elements that a card of this kind can have. */
@@ -335,6 +616,10 @@ export function customCardElements(kind: CustomCardKind): readonly Element[] {
       return CUSTOM_MIRACLE_ELEMENTS.ATTACK;
     case "EFFECT_MIRACLE":
       return CUSTOM_MIRACLE_ELEMENTS.EFFECT;
+    case "DEFENSE_MIRACLE":
+      return CUSTOM_MIRACLE_ELEMENTS.DEFENSE;
+    case "SUPPORT_MIRACLE":
+      return CUSTOM_MIRACLE_ELEMENTS.SUPPORT;
     default:
       return CUSTOM_CARD_ELEMENTS[kind];
   }
@@ -343,7 +628,7 @@ export function customCardElements(kind: CustomCardKind): readonly Element[] {
 /**
  * The cards in the oldest schema version, from the minimum on, that can hold
  * all of them. Version 3 requires `effects` and `imageId` on every card and
- * version 2 has neither.
+ * version 2 has neither. An empty list of specials is left out of both.
  */
 export function versionedCustomCards(
   cards: readonly CustomCard[],
@@ -352,15 +637,22 @@ export function versionedCustomCards(
   const isPlain = (card: CustomCard): boolean =>
     card.category !== "MIRACLE" &&
     !card.effects?.length &&
+    !card.specials?.length &&
     (card.imageId ?? null) === null;
   if (minimumVersion === 3 || !cards.every(isPlain)) {
     return {
       schemaVersion: 3,
-      customCards: cards.map((card) => ({
-        ...card,
-        effects: card.effects ?? [],
-        imageId: card.imageId ?? null
-      }))
+      customCards: cards.map((card) => {
+        const complete = {
+          ...card,
+          effects: card.effects ?? [],
+          imageId: card.imageId ?? null
+        };
+        if (!complete.specials?.length) {
+          delete (complete as Partial<CustomCard>).specials;
+        }
+        return complete;
+      })
     };
   }
   return {
@@ -369,6 +661,7 @@ export function versionedCustomCards(
       const plain = { ...card } as Partial<CustomCard>;
       delete plain.effects;
       delete plain.imageId;
+      delete plain.specials;
       return plain as CustomCard;
     })
   };
@@ -380,7 +673,7 @@ function kindOf(
 ): CustomCardKind | null {
   if (category !== "MIRACLE") return category;
   if (form === undefined) return null;
-  return form === "ATTACK" ? "ATTACK_MIRACLE" : "EFFECT_MIRACLE";
+  return `${form}_MIRACLE`;
 }
 
 /** Validates the untrusted `customCards` of a deck and copies its cards. */
@@ -472,11 +765,14 @@ export function checkCustomCards(
     }
     const form =
       category === "MIRACLE"
-        ? oneOf(CUSTOM_MIRACLE_FORMS, ownValue(entry, "form"))
+        ? oneOf(ALL_MIRACLE_FORMS, ownValue(entry, "form"))
         : undefined;
     const kind = kindOf(category, form);
     if (kind === null) {
-      report("CUSTOM_FORM", ".form must be ATTACK or EFFECT");
+      report(
+        "CUSTOM_FORM",
+        `.form must be ${ALL_MIRACLE_FORMS.join(", ")}`
+      );
       continue;
     }
     const allowedKeys =
@@ -509,6 +805,8 @@ export function checkCustomCards(
       | { effects: CustomEffect[]; imageId: string | null }
       | null = null;
     let hasEffects = false;
+    let hasSpecials = false;
+    let specials: CustomCardSpecial[] = [];
     if (schemaVersion === 3) {
       const effectsValue = ownValue(entry, "effects");
       // Broken effects are reported as such, not also as a missing effect.
@@ -530,14 +828,19 @@ export function checkCustomCards(
       } else if (checked.effects) {
         effectFields = { effects: checked.effects, imageId };
       }
+      const specialsValue = ownValue(entry, "specials");
+      // As with effects, broken specials are not also reported as missing.
+      hasSpecials = Array.isArray(specialsValue) && specialsValue.length > 0;
+      specials = checkSpecials(specialsValue, kind, report) ?? [];
+      checkSpecialFields(entry, report, kind, specials, hasEffects);
     }
     const fields =
       category === "WEAPON"
         ? checkWeapon(entry, report)
         : category === "ARMOR"
-          ? checkArmor(entry, report)
+          ? checkArmor(entry, report, specials)
           : category === "GOODS"
-            ? checkGoods(entry, report, hasEffects)
+            ? checkGoods(entry, report, hasEffects || hasSpecials)
             : checkMiracle(entry, report, form!, hasEffects);
     if (fields !== null && issues.length === issueCountBefore) {
       cards.push({
@@ -547,6 +850,7 @@ export function checkCustomCards(
         element,
         ...(category === "MIRACLE" ? {} : { price }),
         ...fields,
+        ...(specials.length > 0 ? { specials } : {}),
         ...effectFields
       } as CustomCard);
     }
@@ -576,14 +880,16 @@ function attackInstructions(
   ];
 }
 
-function customCardInstructions(card: CustomCard): EffectInstruction[] {
+function basicInstructions(card: CustomCard): EffectInstruction[] {
   switch (card.category) {
     case "WEAPON":
       return attackInstructions(card, card.additive);
     case "MIRACLE":
       return card.form === "ATTACK" ? attackInstructions(card, false) : [];
     case "ARMOR":
-      return [{ kind: "DEFENSE", amount: card.defense }];
+      return card.defense === 0
+        ? []
+        : [{ kind: "DEFENSE", amount: card.defense }];
     case "GOODS":
       return [
         ...(card.hp === 0
@@ -597,6 +903,18 @@ function customCardInstructions(card: CustomCard): EffectInstruction[] {
           : [{ kind: "REMOVE_CALAMITIES" as const, scope: card.cure }])
       ];
   }
+}
+
+/** As in the standard catalog, the specials follow the basic performance. */
+function customCardInstructions(card: CustomCard): EffectInstruction[] {
+  return [
+    ...basicInstructions(card),
+    ...(card.specials ?? []).map((special): EffectInstruction =>
+      special === "SET_ELEMENT"
+        ? { kind: special, element: card.element }
+        : { kind: "SPECIAL", operation: special }
+    )
+  ];
 }
 
 /** The definition the rules engine plays, like that of a standard card. */
@@ -616,6 +934,38 @@ export function customCardDefinition(card: CustomCard): CardDefinition {
       : {})
   };
 }
+
+/** The wording of the standard catalog, where a slash also breaks a line. */
+export const CUSTOM_CARD_SPECIAL_TEXTS: Readonly<
+  Record<Exclude<CustomCardSpecial, "SET_ELEMENT">, string>
+> = {
+  ATTACK_TWICE: "二回攻撃する",
+  DOUBLE_ATTACK: "攻撃力を倍にする",
+  ATTACK_EVERY_ENEMY: "すべての敵に / 攻撃する",
+  ABSORB_HP: "HPを吸収する",
+  // The catalog omits that it is the power, whatever damage was dealt.
+  DEAL_SAME_DAMAGE: "使用者に攻撃力と同じダメージ",
+  CUT_COST: "消費なしで奇跡を起こす",
+  FILTER_ATTACK_ELEMENT: "攻撃の属性を / こし取る",
+  BLOCK_WEAPON: "無属性武器を止める",
+  REFLECT_WEAPON: "無属性武器をはね返す",
+  BOUNCE_WEAPON: "無属性武器を弾く",
+  BLOCK_MIRACLE: "奇跡を止める",
+  REFLECT_MIRACLE: "奇跡をはね返す",
+  BOUNCE_MIRACLE: "奇跡を弾く",
+  REFLECT_ANYTHING: "何でもはね返す",
+  REDRAW_HAND: "使用者に神器一新",
+  CALL_PHENOMENON: "超常現象が起こる"
+};
+const ELEMENT_NAMES: Readonly<Record<Element, string>> = {
+  PHYSICAL: "無属性",
+  FIRE: "火属性",
+  WATER: "水属性",
+  WOOD: "木属性",
+  EARTH: "土属性",
+  LIGHT: "光属性",
+  DARK: "闇属性"
+};
 
 /**
  * The texts of a custom card. The effect is always generated, in the wording
@@ -642,6 +992,17 @@ export function customCardText(
         return instruction.scope === "ALL"
           ? "すべての / 災いを払う"
           : "風邪 熱病 霧 閃光 / の災いを払う";
+      case "SET_ELEMENT":
+        return `${ELEMENT_NAMES[instruction.element]}に染める`;
+      case "SPECIAL": {
+        const special = card.specials?.find(
+          (candidate) => candidate === instruction.operation
+        );
+        if (special !== undefined && special !== "SET_ELEMENT") {
+          return CUSTOM_CARD_SPECIAL_TEXTS[special];
+        }
+        throw new Error(`Custom cards have no ${instruction.operation} effect`);
+      }
       default:
         throw new Error(`Custom cards have no ${instruction.kind} effect`);
     }

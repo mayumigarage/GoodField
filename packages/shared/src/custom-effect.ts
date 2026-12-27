@@ -26,13 +26,21 @@ export const CUSTOM_EFFECT_WHENS = [
 ] as const;
 export type CustomEffectWhen = (typeof CUSTOM_EFFECT_WHENS)[number];
 
+/**
+ * Empty at run time. The editor reads the first moment of a kind as a certain
+ * one, so nothing may offer a new effect to a kind without moments.
+ */
+const NO_MOMENTS = [] as unknown as readonly [CustomEffectWhen];
+
 /** Which moments each category of card, or form of miracle, has. */
 export const CUSTOM_EFFECT_WHENS_BY_CATEGORY = {
   WEAPON: ["DAMAGE_DEALT", "ATTACK_FINISHED"],
   ARMOR: ["DEFENDED", "FULLY_BLOCKED", "DAMAGE_TAKEN"],
   GOODS: ["USED"],
   ATTACK_MIRACLE: ["DAMAGE_DEALT", "ATTACK_FINISHED"],
-  EFFECT_MIRACLE: ["USED"]
+  EFFECT_MIRACLE: ["USED"],
+  DEFENSE_MIRACLE: NO_MOMENTS,
+  SUPPORT_MIRACLE: ["DAMAGE_DEALT", "ATTACK_FINISHED"]
 } as const satisfies Record<CustomCardKind, readonly CustomEffectWhen[]>;
 
 /** The only moments that have a damage to measure an amount by. */

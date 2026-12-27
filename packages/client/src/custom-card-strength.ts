@@ -127,7 +127,7 @@ function basicPoints(card: CustomCard): number {
         { NONE: 0, MILD: 4, ALL: 8 }[card.cure];
     case "WEAPON":
     case "MIRACLE": {
-      if (card.category === "MIRACLE" && card.form === "EFFECT") return 0;
+      if (card.category === "MIRACLE" && card.form !== "ATTACK") return 0;
       // Light cannot be blocked with armor and dark ascends its target.
       const elementRate =
         card.element === "DARK" ? 2 : card.element === "LIGHT" ? 1.5 : 1;

@@ -20,11 +20,16 @@ import {
 } from "../../shared/src/custom-card.ts";
 import type {
   CustomCard,
+  CustomCardCategory,
   CustomCardIssueCode,
   CustomCardKind,
+  CustomCardSpecial,
   CustomGoods
 } from "../../shared/src/custom-card.ts";
-import { customEffectText } from "../../shared/src/custom-effect.ts";
+import {
+  CUSTOM_EFFECT_WHENS_BY_CATEGORY,
+  customEffectText
+} from "../../shared/src/custom-effect.ts";
 import { MAX_DECK_CARD_WEIGHT } from "../../shared/src/deck-preset.ts";
 import {
   CALAMITY_LABELS,
@@ -62,14 +67,24 @@ import {
 import { DECK_ISSUE_TEXT, escapeHtml } from "./deck-view.ts";
 
 const DEFAULT_WEIGHT = 5;
-export const CUSTOM_KIND_LABELS: Readonly<Record<CustomCardKind, string>> = {
+type SpecialMiracleKind = "DEFENSE_MIRACLE" | "SUPPORT_MIRACLE";
+/** The kinds that can be made here. */
+export const CUSTOM_KIND_LABELS: Readonly<
+  Record<Exclude<CustomCardKind, SpecialMiracleKind>, string>
+> = {
   WEAPON: "武器",
   ARMOR: "防具",
   GOODS: "雑貨",
   ATTACK_MIRACLE: "奇跡（攻撃型）",
   EFFECT_MIRACLE: "奇跡（効果型）"
 };
-const CUSTOM_KINDS = Object.keys(CUSTOM_KIND_LABELS) as CustomCardKind[];
+/** Also the kinds that only a loaded card has until specials can be edited. */
+const KIND_LABELS: Readonly<Record<CustomCardKind, string>> = {
+  ...CUSTOM_KIND_LABELS,
+  DEFENSE_MIRACLE: "奇跡（防御型）",
+  SUPPORT_MIRACLE: "奇跡（補助型）"
+};
+const CUSTOM_KINDS = Object.keys(KIND_LABELS) as CustomCardKind[];
 const CURE_LABELS: Readonly<Record<CustomGoods["cure"], string>> = {
   NONE: "なし",
   MILD: "風邪・熱病・霧・閃光を払う",
@@ -100,12 +115,14 @@ export type CustomCardForm = {
   mpCost: string;
   weight: string;
   effects: readonly EffectForm[];
+  /** Kept as loaded: there is no input for them yet. */
+  specials: readonly CustomCardSpecial[];
   imageId: string | null;
 };
 
 export type CustomCardField = Exclude<
   keyof CustomCardForm,
-  "cardDefinitionId" | "effects" | "imageId"
+  "cardDefinitionId" | "effects" | "specials" | "imageId"
 >;
 
 export type CustomCardFormCheck = {
@@ -161,6 +178,7 @@ export function newCustomCardForm(
     mpCost: "5",
     weight: String(DEFAULT_WEIGHT),
     effects: [],
+    specials: [],
     imageId: null
   };
 }
@@ -175,6 +193,7 @@ export function customCardForm(
     element: card.element,
     weight: String(weight),
     effects: effectForms(card.effects),
+    specials: card.specials ?? [],
     imageId: card.imageId ?? null
   };
   switch (card.category) {
@@ -238,6 +257,7 @@ function cardInput(form: CustomCardForm): Record<string, unknown> {
     // A kind with a single element has nothing to choose.
     element: elements.length === 1 ? elements[0] : form.element,
     effects: form.effects.map(effectInput),
+    ...(form.specials.length > 0 ? { specials: [...form.specials] } : {}),
     imageId: form.imageId
   };
   const attack = (): Record<string, unknown> => {
@@ -285,6 +305,10 @@ function cardInput(form: CustomCardForm): Record<string, unknown> {
       };
     case "EFFECT_MIRACLE":
       return { ...base, category: "MIRACLE", form: "EFFECT", mpCost };
+    case "DEFENSE_MIRACLE":
+      return { ...base, category: "MIRACLE", form: "DEFENSE", mpCost };
+    case "SUPPORT_MIRACLE":
+      return { ...base, category: "MIRACLE", form: "SUPPORT", mpCost };
   }
 }
 
@@ -429,6 +453,12 @@ function selectField(
   );
 }
 
+function isMiracleKind(
+  kind: CustomCardKind
+): kind is Exclude<CustomCardKind, CustomCardCategory> {
+  return kind !== "WEAPON" && kind !== "ARMOR" && kind !== "GOODS";
+}
+
 /** The inputs that depend on the kind of card. */
 export function renderKindFields(form: CustomCardForm): string {
   const { kind } = form;
@@ -446,7 +476,7 @@ export function renderKindFields(form: CustomCardForm): string {
       ? []
       : [[
           chosenElement,
-          `${ELEMENT_MARKS[chosenElement]}（${CUSTOM_KIND_LABELS[kind]}では使えない）`
+          `${ELEMENT_MARKS[chosenElement]}（${KIND_LABELS[kind]}では使えない）`
         ] as const]),
     ...elements.map(elementOption)
   ];
@@ -494,7 +524,9 @@ export function renderKindFields(form: CustomCardForm): string {
     ],
     EFFECT_MIRACLE: () => [
       "<p>効果型の奇跡は、「効果」で組み立てた内容だけが働きます。</p>"
-    ]
+    ],
+    DEFENSE_MIRACLE: () => [],
+    SUPPORT_MIRACLE: () => []
   }[kind]();
   const { min, max } = CUSTOM_MIRACLE_MP_COST;
   return `
@@ -502,7 +534,7 @@ export function renderKindFields(form: CustomCardForm): string {
       ? ""
       : selectField(form, "element", "属性", elementOptions)}
     ${performance.join("")}
-    ${kind === "ATTACK_MIRACLE" || kind === "EFFECT_MIRACLE"
+    ${isMiracleKind(kind)
       ? numberField(
           form,
           "mpCost",
@@ -526,14 +558,22 @@ function renderFormArt({ kind, element, imageId }: CustomCardForm): string {
   const elements = customCardElements(kind);
   return renderCustomCardArt(
     {
-      category: kind === "ATTACK_MIRACLE" || kind === "EFFECT_MIRACLE"
-        ? "MIRACLE"
-        : kind,
+      category: isMiracleKind(kind) ? "MIRACLE" : kind,
       element: elements.find((usable) => usable === element) ?? elements[0]!,
       imageId
     },
     "gf-custom-art__image"
   );
+}
+
+function takesEffects(kind: CustomCardKind): boolean {
+  return CUSTOM_EFFECT_WHENS_BY_CATEGORY[kind].length > 0;
+}
+
+function renderFormEffects({ effects, kind }: CustomCardForm): string {
+  return effects.length === 0 && !takesEffects(kind)
+    ? "<p>この種類のカードには効果を付けられません。</p>"
+    : renderEffectForms(effects, kind);
 }
 
 type SectionId = "basic" | "effects" | "art";
@@ -587,9 +627,11 @@ export function renderCustomCardForm(
                 form,
                 "kind",
                 "種類",
-                CUSTOM_KINDS.map((kind) =>
-                  [kind, CUSTOM_KIND_LABELS[kind]] as const
-                )
+                CUSTOM_KINDS
+                  .filter((kind) =>
+                    kind in CUSTOM_KIND_LABELS || kind === form.kind
+                  )
+                  .map((kind) => [kind, KIND_LABELS[kind]] as const)
               )}
               <p class="gf-custom-note" role="status" data-custom-kind-note></p>
               <div class="gf-custom-fields" data-custom-kind-fields>${
@@ -606,9 +648,7 @@ export function renderCustomCardForm(
             </div>`)}
           ${panel(
             "effects",
-            `<div data-custom-effects>${
-              renderEffectForms(form.effects, form.kind)
-            }</div>`
+            `<div data-custom-effects>${renderFormEffects(form)}</div>`
           )}
           ${panel("art", `
             <div data-custom-art-panel>${renderCustomImageEditor()}</div>`)}
@@ -659,7 +699,7 @@ export function kindChangeNote(
   ];
   return places.length === 0
     ? ""
-    : `${CUSTOM_KIND_LABELS[form.kind]}に変えたため、直す所があります：` +
+    : `${KIND_LABELS[form.kind]}に変えたため、直す所があります：` +
         `${places.join("、")}。入力した内容は消えていません。`;
 }
 
@@ -797,8 +837,7 @@ export function openCustomCardDialog(
 
   /** Rebuilds the effects, whose inputs depend on what is chosen. */
   const renderEffects = (focusSelector?: string): void => {
-    find("[data-custom-effects]").innerHTML =
-      renderEffectForms(form.effects, form.kind);
+    find("[data-custom-effects]").innerHTML = renderFormEffects(form);
     refresh();
     if (focusSelector !== undefined) {
       dialog.querySelector<HTMLElement>(focusSelector)?.focus();
@@ -858,6 +897,7 @@ export function openCustomCardDialog(
 
   const runEffectCommand = (button: HTMLButtonElement): void => {
     const command = button.dataset.effectCommand as EffectCommand;
+    if (command === "ADD_EFFECT" && !takesEffects(form.kind)) return;
     const changed = applyEffectCommand(
       form.effects,
       command,
@@ -1012,7 +1052,7 @@ export function renderCustomCardExamples(): string {
               ${renderCustomCardArt(card, "gf-custom-examples__art")}
               <span>
                 <strong>${escapeHtml(card.name)}</strong>
-                ${CUSTOM_KIND_LABELS[customCardKind(card)]}・${escapeHtml(note)}
+                ${KIND_LABELS[customCardKind(card)]}・${escapeHtml(note)}
                 <small>${escapeHtml(customCardText(card).effect)}</small>
               </span>
             </button>

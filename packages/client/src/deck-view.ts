@@ -3,6 +3,7 @@ import {
   CUSTOM_MIRACLE_MP_COST,
   MAX_CUSTOM_CARD_NAME_LENGTH,
   MAX_CUSTOM_CARD_POWER,
+  MAX_CUSTOM_CARD_SPECIALS,
   MAX_CUSTOM_CARDS,
   MAX_CUSTOM_EQUIPMENT_PRICE,
   MAX_CUSTOM_GOODS_PRICE,
@@ -197,7 +198,35 @@ export const DECK_ISSUE_TEXT: Readonly<Record<DeckPresetIssueCode, string>> = {
   CUSTOM_MP_COST:
     `消費MPは${CUSTOM_MIRACLE_MP_COST.min}～${CUSTOM_MIRACLE_MP_COST.max}` +
     "の整数にしてください。",
-  CUSTOM_FORM: "奇跡は攻撃型か効果型を選んでください。",
+  CUSTOM_FORM: "奇跡は攻撃型、効果型、防御型、補助型から選んでください。",
+  CUSTOM_SPECIALS_NOT_ARRAY: "特別な効果の一覧が正しくありません。",
+  CUSTOM_SPECIAL_COUNT:
+    `特別な効果は${MAX_CUSTOM_CARD_SPECIALS}個までにしてください。`,
+  CUSTOM_SPECIAL_UNKNOWN: "特別な効果は一覧から選び直してください。",
+  CUSTOM_SPECIAL_DUPLICATED: "同じ特別な効果が2つ以上あります。1つにしてください。",
+  CUSTOM_SPECIAL_CATEGORY:
+    "この種類のカードには付けられない特別な効果があります。外すか、種類を変えてください。",
+  CUSTOM_SPECIAL_REQUIRED:
+    "防御型と補助型の奇跡には、特別な効果を1つ以上付けてください。",
+  CUSTOM_SPECIAL_CONFLICT:
+    "止める・はね返す・弾くは、武器用と奇跡用にそれぞれ1つまでです。" +
+    "「何でもはね返す」とは一緒に付けられません。",
+  CUSTOM_SPECIAL_COST_REDRAW:
+    "「消費なしで奇跡を起こす」と「使用者に神器一新」は一緒に付けられません。" +
+    "どちらかを外してください。",
+  CUSTOM_SPECIAL_HIT_RATE:
+    "命中率100%未満の攻撃は、もともと敵全員を攻撃します。" +
+    "命中率を100%にするか、「すべての敵に攻撃する」を外してください。",
+  CUSTOM_SPECIAL_ELEMENT:
+    "属性に染める効果は、火・水・木・土の追加攻撃の武器にだけ付けられます。",
+  CUSTOM_SPECIAL_REFLECT_ANYTHING:
+    "「何でもはね返す」防具は、防御を0にして、組み立てた効果を外してください。",
+  CUSTOM_SPECIAL_NO_DEFENSE_EFFECTS:
+    "防御が0の防具は、「攻撃の属性をこし取る」がなければ組み立てた効果を持てません。" +
+    "防御を1以上にするか、効果を外してください。",
+  CUSTOM_SPECIAL_ALONE:
+    "「消費なしで奇跡を起こす」か「超常現象が起こる」雑貨には、ほかに何も付けられません。" +
+    "回復、災いの解除、ほかの効果を外してください。",
   CUSTOM_EFFECTS_NOT_ARRAY: "効果の一覧がありません。",
   CUSTOM_EFFECT_COUNT: `効果は${MAX_CUSTOM_EFFECTS}個までにしてください。`,
   CUSTOM_EFFECT_NOT_OBJECT: "効果のデータが正しくありません。",

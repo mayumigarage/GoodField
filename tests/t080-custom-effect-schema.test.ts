@@ -112,7 +112,8 @@ test("T-080 every moment and target is accepted where it applies", () => {
       }
     }
     for (const category of [
-      "WEAPON", "ARMOR", "GOODS", "ATTACK_MIRACLE", "EFFECT_MIRACLE"
+      "WEAPON", "ARMOR", "GOODS", "ATTACK_MIRACLE", "EFFECT_MIRACLE",
+      "DEFENSE_MIRACLE", "SUPPORT_MIRACLE"
     ] as const) {
       const allowed = (
         CUSTOM_EFFECT_WHENS_BY_CATEGORY[category] as readonly string[]
@@ -744,7 +745,7 @@ test("T-080 miracles are checked field by field", () => {
         [{ ...effectMiracle, mpCost }, ["CUSTOM_MP_COST"]]
       ]
     ),
-    ...["DEFENSE", null, undefined].map((form): [unknown, string[]] => [
+    ...["SHIELD", null, undefined].map((form): [unknown, string[]] => [
       { ...attackMiracle, form }, ["CUSTOM_FORM"]
     ]),
     [{ ...attackMiracle, attack: 0 }, ["CUSTOM_ATTACK"]],
