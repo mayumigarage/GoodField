@@ -122,7 +122,26 @@ export type DeferredTargetedCardEffect =
       originalTargetPlayerIds: string[];
       originalHitRate: number;
       originalCompletion: AttackCompletion;
-    };
+    }
+  | ({ kind: "CUSTOM_EFFECT" } & CustomEffectQuestion);
+
+/**
+ * What everyone may know about the answer that a custom effect waits for. It
+ * depends on the card alone, never on what the asked player could answer with.
+ */
+export type CustomEffectQuestion = {
+  ownerId: string;
+  cardDefinitionId: string;
+  /** null while the basic recovery of a goods card waits. */
+  effectIndex: number | null;
+  /** The asked player is number `position` of the `total` to be asked. */
+  position: number;
+  total: number;
+  /** Whether cards with a defense value can reduce the coming HP loss. */
+  armorUsable: boolean;
+  /** Thinking time without the animation grace. */
+  inputThinkMs: number;
+};
 
 export type PendingAction =
   | {
@@ -147,6 +166,67 @@ export type PendingAction =
       price: number;
       canAfford: boolean;
     };
+
+export type PendingAttack = Extract<PendingAction, { kind: "ATTACK" }>;
+
+/** How a player answered; the rest of the same process reuses it. */
+export type CustomEffectAnswer = {
+  reflects: boolean;
+  /** Defense that has not been used up yet. */
+  defense: number;
+};
+
+/** A defense whose attack has dealt its damage. */
+export type ResolvedDefense = {
+  defenderId: string;
+  cardDefinitionIds: string[];
+  learnedMiracleDefinitionIds: string[];
+  receivedDamage: number;
+};
+
+/** Where the match continues once the custom effects are done. */
+export type CustomEffectContinuation =
+  | { kind: "DEFENSE"; defense: ResolvedDefense }
+  | { kind: "COUNTER"; defense: ResolvedDefense }
+  | { kind: "NEXT_ATTACK" }
+  | {
+      kind: "COMPLETE_ATTACK";
+      actionOwnerId: string;
+      attackerGrantCount: number;
+      completion: AttackCompletion;
+    }
+  | { kind: "COMPLETE_GOODS"; grantCount: number };
+
+export type CustomEffectStep = {
+  cardDefinitionId: string;
+  /** null for the basic recovery of a goods card. */
+  effectIndex: number | null;
+};
+
+/** The effects of custom cards that are being applied right now. */
+export type CustomEffectRun = {
+  seriesId: string;
+  ownerId: string;
+  opponentId: string | null;
+  /** Who gets the basic recovery of a goods card. */
+  basicTargetId: string | null;
+  damage: number;
+  /** False for the automatic actions of a confusion, which ask nobody. */
+  asks: boolean;
+  steps: CustomEffectStep[];
+  stepIndex: number;
+  /** Everyone the current step reaches, in order; null before it starts. */
+  targetIds: string[] | null;
+  targetIndex: number;
+  askPosition: number;
+  askTotal: number;
+  answers: Record<string, CustomEffectAnswer>;
+  /** Revivals that no pending attack counts. */
+  revivalGrantCounts: Record<string, number>;
+  /** The attack that questions replace as the pending action meanwhile. */
+  suspendedAttack: PendingAttack | null;
+  then: CustomEffectContinuation;
+};
 
 export type GrantReason =
   | "INITIAL"
@@ -227,6 +307,8 @@ export type MatchState = {
   processedCommands: Record<string, CommandResultCache>;
   nextEntitySequence: number;
   defeatedThisTurn: string[];
+  /** Absent unless custom effects are being applied. */
+  customEffectRun?: CustomEffectRun;
 };
 
 export type PlayerSetup = {
@@ -250,6 +332,7 @@ export type CreateMatchInput = {
 export type EventVisibility =
   | { scope: "PUBLIC" }
   | { scope: "PLAYER"; playerId: string }
+  | { scope: "PLAYERS"; playerIds: string[] }
   | { scope: "SERVER" };
 
 export type DomainEventBase = {
@@ -410,7 +493,7 @@ export type DomainEvent =
       type: "GUARDIAN_DEPARTED";
       playerId: string;
       guardianId: string;
-      reason: "HOST_HP_LOSS";
+      reason: "HOST_HP_LOSS" | "CARD_EFFECT";
     })
   | (DomainEventBase & {
       type: "POST_TURN_AUTOMATIC_EFFECTS_STARTED";
@@ -444,6 +527,14 @@ export type DomainEvent =
   | (DomainEventBase & {
       type: "POST_TURN_AUTOMATIC_EFFECTS_COMPLETED";
       turnActorId: string;
+    })
+  | (DomainEventBase & {
+      type: "CUSTOM_EFFECT_TRIGGERED";
+      playerId: string;
+      cardDefinitionId: string;
+      effectIndex: number;
+      /** Whether its chance came up; null when it has none. */
+      chanceSucceeded: boolean | null;
     })
   | (DomainEventBase & {
       type: "ATTACK_CREATED";

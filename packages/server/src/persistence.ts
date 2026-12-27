@@ -15,6 +15,7 @@ import type {
   GameCommand,
   MatchState
 } from "../../shared/src/model.ts";
+import { assertStoredCustomEffects } from "./custom-effects.ts";
 
 export const MATCH_JOURNAL_SCHEMA_VERSION = 1;
 export const OPERATIONAL_AUDIT_SCHEMA_VERSION = 1;
@@ -140,11 +141,16 @@ function clone<T>(value: T): T {
   return structuredClone(value);
 }
 
-/** Matches stored before decks existed were all played with the standard deck. */
+/**
+ * Matches stored before decks existed were all played with the standard deck.
+ * Unfinished custom effects are checked, as the match continues from them.
+ */
 export function withStoredDeck(
   state: Omit<MatchState, "deck"> & Partial<Pick<MatchState, "deck">>
 ): MatchState {
-  return { ...state, deck: state.deck ?? clone(STANDARD_DECK_PRESET) };
+  const restored = { ...state, deck: state.deck ?? clone(STANDARD_DECK_PRESET) };
+  assertStoredCustomEffects(restored);
+  return restored;
 }
 
 /** Key order is ignored because jsonb storage does not preserve it. */

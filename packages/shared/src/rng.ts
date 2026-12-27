@@ -18,6 +18,8 @@ export type RandomContext =
   | "MONEY_TARGET"
   | "DREAM_DISGUISE"
   | "HAND_LIMIT_DISCARD"
+  | "CUSTOM_EFFECT_CHANCE"
+  | "CARD_STEAL"
   | "OTHER";
 
 export type RngState = {

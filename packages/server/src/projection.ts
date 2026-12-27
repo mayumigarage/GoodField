@@ -6,6 +6,7 @@ import {
 } from "../../shared/src/deck-preset.ts";
 import type {
   CardInstance,
+  CustomEffectQuestion,
   DomainEvent,
   MatchState,
   PlayerState
@@ -22,12 +23,14 @@ import {
   canDeclareAttack,
   canDefenseBlock,
   canPray,
+  directEffectTargetsEnemy,
   hasCounterOrFilterEffect,
   isArtifactOnSale,
   isDiscardableDefinition,
   isSupportedDirectAction,
   isSupportiveDirectAction,
-  reactionEffectFor
+  reactionEffectFor,
+  targetedCardAnswer
 } from "./engine.ts";
 
 function matchCardDefinition(
@@ -85,6 +88,12 @@ function canViewEvent(
 ): boolean {
   if (event.visibility.scope === "SERVER") return false;
   if (event.visibility.scope === "PUBLIC") return true;
+  if (event.visibility.scope === "PLAYERS") {
+    return (
+      viewerPlayerId !== null &&
+      event.visibility.playerIds.includes(viewerPlayerId)
+    );
+  }
   return event.visibility.playerId === viewerPlayerId;
 }
 
@@ -161,19 +170,6 @@ function minimumActionCards(
   };
 }
 
-function directActionTargetsEnemy(definition: CardDefinition): boolean {
-  return (
-    instructionsOfKind(definition, "ADD_CALAMITY").some(
-      ({ timing }) => timing === "IMMEDIATE"
-    ) ||
-    instructionsOfKind(definition, "SPECIAL").some(
-      ({ operation }) =>
-        operation === "REMOVE_ITEMS" ||
-        operation === "REMOVE_USED_MIRACLES"
-    )
-  );
-}
-
 export function legalActionsFor(
   state: MatchState,
   playerId: string
@@ -205,7 +201,7 @@ export function legalActionsFor(
     state.pendingAction?.kind === "ATTACK" &&
     state.pendingAction.attack.targetPlayerId === playerId
   ) {
-    const attack = state.pendingAction.attack;
+    const { attack, deferredTargetedCardEffect } = state.pendingAction;
     const usableHand = player.hand.filter(
       ({ instanceId }) => !isArtifactOnSale(state, instanceId)
     );
@@ -229,7 +225,7 @@ export function legalActionsFor(
       );
       if (attack.attackKind === "TARGETED_CARD") {
         return (
-          reactionEffect === "REFLECT" &&
+          targetedCardAnswer(definition, deferredTargetedCardEffect) !== null &&
           (definition.category !== "MIRACLE" ||
             (definition.mpCost ?? 0) <= player.mp)
         );
@@ -279,10 +275,15 @@ export function legalActionsFor(
           const definition = definitionFor(card);
           // A disguised card is worth what its visible face says, or the
           // number would give the dream away. Both have the same element.
-          const defense = instructionsOfKind(
-            definitionFor(visibleOwnCard(card)),
-            "DEFENSE"
-          )[0];
+          const visibleDefinition = definitionFor(visibleOwnCard(card));
+          if (attack.attackKind === "TARGETED_CARD") {
+            return [
+              card.instanceId,
+              targetedCardAnswer(visibleDefinition, deferredTargetedCardEffect)
+                ?.defense ?? 0
+            ];
+          }
+          const defense = instructionsOfKind(visibleDefinition, "DEFENSE")[0];
           return [
             card.instanceId,
             defense &&
@@ -355,7 +356,7 @@ export function legalActionsFor(
   const directTargetsFor = (definition: CardDefinition): string[] =>
     isSupportiveDirectAction(definition)
       ? supportiveTargetPlayerIds
-      : directActionTargetsEnemy(definition)
+      : directEffectTargetsEnemy(definition)
         ? targetPlayerIds
         : [playerId];
   const additiveCardInstanceIds = player.hand
@@ -614,6 +615,17 @@ function pendingSaleProduct(state: MatchState): SaleProductView | null {
     : null;
 }
 
+// Everyone sees who a custom effect waits for, not what they could answer with.
+function pendingCustomEffect(state: MatchState): CustomEffectQuestion | null {
+  const deferred =
+    state.pendingAction?.kind === "ATTACK"
+      ? state.pendingAction.deferredTargetedCardEffect
+      : null;
+  if (deferred?.kind !== "CUSTOM_EFFECT") return null;
+  const { kind: _kind, ...question } = deferred;
+  return question;
+}
+
 // A buy offer is public: every viewer sees the offered artifact and its price.
 function pendingTradeView(state: MatchState): PendingTradeView | null {
   const pending = state.pendingAction;
@@ -640,6 +652,7 @@ export function projectGameView(
 ): GameViewState {
   const pendingAttack =
     state.pendingAction?.kind === "ATTACK" ? state.pendingAction.attack : null;
+  const customEffect = pendingCustomEffect(state);
   return {
     matchId: state.matchId,
     matchMode: state.mode,
@@ -670,7 +683,8 @@ export function projectGameView(
           element: pendingAttack.element,
           power: pendingAttack.power,
           hit: pendingAttack.hit,
-          saleProduct: pendingSaleProduct(state)
+          saleProduct: pendingSaleProduct(state),
+          ...(customEffect ? { customEffect } : {})
         }
       : null,
     pendingTrade: pendingTradeView(state),

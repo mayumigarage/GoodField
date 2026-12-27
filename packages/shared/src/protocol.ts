@@ -4,6 +4,7 @@ import type {
   AttackState,
   CardInstance,
   CommandErrorCode,
+  CustomEffectQuestion,
   DomainEvent,
   GamePhase,
   LearnedMiracle,
@@ -127,6 +128,8 @@ export type PendingAttackView = Pick<
   /** How many times this attack has been redirected so far. */
   reactionDepth?: number;
   saleProduct: SaleProductView | null;
+  /** Present while a custom effect waits for the target's answer. */
+  customEffect?: CustomEffectQuestion;
 };
 
 /** A buy offer awaiting the buyer's decision; public to every viewer. */
@@ -274,4 +277,5 @@ export type PublicMatchState = Omit<
   | "postTurnAutomatic"
   | "phenomenonAutomatic"
   | "pendingAction"
+  | "customEffectRun"
 >;

@@ -1,6 +1,9 @@
 export const MAX_COMMAND_BODY_BYTES = 16 * 1024;
-/** For requests that carry a deck, which can define custom cards. */
-export const MAX_DECK_BODY_BYTES = 24 * 1024;
+/**
+ * For requests that carry a deck, which can define custom cards. The largest
+ * valid deck is about 55 KB, or 60 KB with every name \u-escaped.
+ */
+export const MAX_DECK_BODY_BYTES = 64 * 1024;
 export const MAX_IDENTIFIER_LENGTH = 128;
 export const MAX_COMMAND_REFERENCE_COUNT = 64;
 export const MAX_REALTIME_REQUEST_BYTES = 4 * 1024;
@@ -39,6 +42,7 @@ const SERVER_ONLY_KEYS = new Set([
   "postTurnAutomatic",
   "phenomenonAutomatic",
   "pendingAction",
+  "customEffectRun",
   "nextEntitySequence",
   "commandFingerprint"
 ]);

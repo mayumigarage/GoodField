@@ -8,8 +8,10 @@ import { DECK_ISSUE_TEXT } from "./deck-view.ts";
 
 export const USER_DECKS_STORAGE_KEY = "goodfield.user-decks.v1";
 export const MAX_USER_DECKS = 30;
-/** A full deck exports to about 17 KB. */
-export const MAX_DECK_IMPORT_SIZE = 64 * 1024;
+/**
+ * The largest deck exports to about 105 KB, or 112 KB with CRLF line endings.
+ */
+export const MAX_DECK_IMPORT_SIZE = 128 * 1024;
 
 const MAX_IMPORT_ERRORS = 5;
 

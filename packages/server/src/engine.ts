@@ -14,6 +14,7 @@ import {
 } from "../../shared/src/cards.ts";
 import {
   STANDARD_DECK_PRESET,
+  customCardsOf,
   deckCardDefinition,
   deckGrantPool,
   validateDeckPreset
@@ -38,6 +39,8 @@ import type {
   CommandResult,
   Controller,
   CreateMatchInput,
+  CustomEffectAnswer,
+  DeferredTargetedCardEffect,
   DomainEvent,
   DomainEventBase,
   EventVisibility,
@@ -45,7 +48,8 @@ import type {
   GrantObligation,
   MatchResult,
   MatchState,
-  PlayerState
+  PlayerState,
+  ResolvedDefense
 } from "../../shared/src/model.ts";
 import {
   createRng,
@@ -53,13 +57,25 @@ import {
   shuffleDeterministically
 } from "../../shared/src/rng.ts";
 import type { RandomSelection } from "../../shared/src/rng.ts";
+import {
+  answerCustomEffect,
+  customEffectDefense,
+  customEffectSteps,
+  customGoodsUseOpponent,
+  defenseEffectSteps,
+  startCustomEffects
+} from "./custom-effects.ts";
+import type {
+  CustomEffectRules,
+  FinishedCustomEffects
+} from "./custom-effects.ts";
 
 type WithoutEventMetadata<T> = T extends DomainEvent
   ? Omit<T, keyof DomainEventBase>
   : never;
-type EventPayload = WithoutEventMetadata<DomainEvent>;
+export type EventPayload = WithoutEventMetadata<DomainEvent>;
 
-type EngineContext = {
+export type EngineContext = {
   state: MatchState;
   events: DomainEvent[];
   occurredAt: string;
@@ -163,7 +179,13 @@ function deadlineFor(
   ) {
     return null;
   }
-  return new Date(Date.parse(occurredAt) + INPUT_THINK_MS + INPUT_ANIMATION_GRACE_MS).toISOString();
+  const deferred =
+    state.pendingAction?.kind === "ATTACK"
+      ? state.pendingAction.deferredTargetedCardEffect
+      : null;
+  const thinkMs =
+    deferred?.kind === "CUSTOM_EFFECT" ? deferred.inputThinkMs : INPUT_THINK_MS;
+  return new Date(Date.parse(occurredAt) + thinkMs + INPUT_ANIMATION_GRACE_MS).toISOString();
 }
 
 function eventWithMetadata(
@@ -581,6 +603,23 @@ export function applyEvent(state: MatchState, event: DomainEvent): MatchState {
         ...player,
         hp: clampResource(event.hpAfter)
       }));
+      if (
+        next.customEffectRun &&
+        (next.pendingAction?.kind !== "ATTACK" ||
+          next.pendingAction.attack.seriesId !== next.customEffectRun.seriesId)
+      ) {
+        const { revivalGrantCounts } = next.customEffectRun;
+        return {
+          ...next,
+          customEffectRun: {
+            ...next.customEffectRun,
+            revivalGrantCounts: {
+              ...revivalGrantCounts,
+              [event.playerId]: (revivalGrantCounts[event.playerId] ?? 0) + 1
+            }
+          }
+        };
+      }
       if (next.pendingAction?.kind === "ATTACK") {
         return updatePendingAttack(next, (pending) => ({
           ...pending,
@@ -792,6 +831,7 @@ function dreamUsageSignature(definition: CardDefinition): string {
       usages.add(instruction.kind);
     }
   }
+  if (customGoodsUseOpponent(definition)) usages.add("TARGET:ENEMY");
   return [definition.category, ...[...usages].sort()].join("|");
 }
 
@@ -1331,6 +1371,15 @@ function primaryAttackAmount(
   return typeof attack.amount === "number" ? attack.amount : null;
 }
 
+function knownDefinition(
+  state: MatchState,
+  cardDefinitionId: string
+): CardDefinition {
+  const definition = deckCardDefinition(state.deck, cardDefinitionId);
+  if (!definition) throw new Error(`Unknown card definition ${cardDefinitionId}`);
+  return definition;
+}
+
 const DISCARDABLE_CATEGORIES: ReadonlySet<CardDefinition["category"]> = new Set([
   "ARMOR",
   "GOODS",
@@ -1459,7 +1508,8 @@ function currentMatchResult(state: MatchState): MatchResult | null {
   if (state.defeatedThisTurn.length >= 2) {
     return { kind: "DRAW", winnerPlayerIds: [], winnerTeamId: null };
   }
-  const alive = Object.values(state.players).filter(({ alive }) => alive);
+  // Stored players can lose their order, which must not change the result.
+  const alive = alivePlayersInSeatOrder(state);
   if (alive.length === 0) {
     return { kind: "DRAW", winnerPlayerIds: [], winnerTeamId: null };
   }
@@ -1621,6 +1671,23 @@ function resolveHpZero(
   emit(context, { type: "PLAYER_ASCENDED", playerId, reason: "HP_ZERO" });
 }
 
+/**
+ * Who gets how many cards. Stored records can lose their key order, so a deck
+ * with custom effects, which asks many players per action, uses the seats.
+ */
+function grantCountEntries(
+  state: MatchState,
+  counts: Readonly<Record<string, number>>
+): [string, number][] {
+  const entries = Object.entries(counts);
+  return customCardsOf(state.deck).some(({ effects }) => effects?.length)
+    ? entries.sort(
+        ([left], [right]) =>
+          (state.players[left]?.seat ?? 0) - (state.players[right]?.seat ?? 0)
+      )
+    : entries;
+}
+
 function completeAttack(
   context: EngineContext,
   actionOwnerId: string,
@@ -1632,12 +1699,18 @@ function completeAttack(
   for (let index = 0; index < attackerGrantCount; index += 1) {
     resolveNormalGrant(context, actionOwnerId, "CARD_USED");
   }
-  for (const [playerId, grantCount] of Object.entries(defenseGrantCounts)) {
+  for (const [playerId, grantCount] of grantCountEntries(
+    context.state,
+    defenseGrantCounts
+  )) {
     for (let index = 0; index < grantCount; index += 1) {
       resolveNormalGrant(context, playerId, "DEFENSE_USED");
     }
   }
-  for (const [playerId, grantCount] of Object.entries(revivalGrantCounts)) {
+  for (const [playerId, grantCount] of grantCountEntries(
+    context.state,
+    revivalGrantCounts
+  )) {
     for (let index = 0; index < grantCount; index += 1) {
       resolveNormalGrant(context, playerId, "CARD_USED");
     }
@@ -2291,12 +2364,19 @@ function startAttackSeriesStep(
           if (selfPending?.kind !== "ATTACK") {
             throw new Error("Self attack state disappeared");
           }
-          resolvePendingAttackDamage(
+          const damage = resolvePendingAttackDamage(
             context,
             selfPending,
             targetPlayerId,
             0
           );
+          if (
+            runDamageEffects(context, targetPlayerId, damage, {
+              kind: "NEXT_ATTACK"
+            }) === null
+          ) {
+            return true;
+          }
           if (!context.state.players[targetPlayerId]?.alive) break;
           continue;
         }
@@ -2705,6 +2785,8 @@ function resolveDeferredTargetedCardEffect(
     };
     advanceAfterAttackStep(context, continuation);
     return;
+  } else if (effect.kind === "CUSTOM_EFFECT") {
+    throw new Error("Custom effects continue with their own state");
   } else if (effect.kind === "SELL") {
     const product = getCard(
       context.state,
@@ -2812,7 +2894,8 @@ function resolveDeferredTargetedCardEffect(
     }
     const price = definition.price ?? 0;
     const couldAfford = canPayPrice(buyer, price);
-    for (const [playerId, grantCount] of Object.entries(
+    for (const [playerId, grantCount] of grantCountEntries(
+      context.state,
       pending.defenseGrantCounts
     )) {
       for (let index = 0; index < grantCount; index += 1) {
@@ -2922,6 +3005,14 @@ function advanceAfterAttackStep(
   if (completed?.kind !== "ATTACK") {
     throw new Error("Attack state disappeared before grants");
   }
+  if (
+    startAttackFinishedEffects(context, {
+      ...seriesPlanFromPending(resolvedPending),
+      attackerGrantCount: completed.attackerGrantCount
+    })
+  ) {
+    return;
+  }
   completeAttack(
     context,
     completed.actionOwnerId,
@@ -2930,6 +3021,239 @@ function advanceAfterAttackStep(
     completed.revivalGrantCounts,
     completed.completion
   );
+}
+
+const CUSTOM_EFFECT_RULES: CustomEffectRules = {
+  maxReactionDepth: MAX_REACTION_CHAIN_DEPTH,
+  emit,
+  draw: (context, candidates, reason) =>
+    consumeSelection(
+      context,
+      drawWeighted(
+        context.state.rng,
+        candidates,
+        reason,
+        context.state.eventSequence + 1
+      )
+    ),
+  drawPlayer: (context, players) =>
+    selectRandomPlayerId(context, players, "TARGET_SELECTION"),
+  alivePlayers: alivePlayersInSeatOrder,
+  isEnemy,
+  isDecided: (state) => currentMatchResult(state) !== null,
+  deadlineFor,
+  resolveHpZero,
+  loseHpWithGuardian: maybeDepartGuardianAfterHpLoss,
+  applyCalamity: applyCalamityEffect,
+  removeCalamities,
+  grantCard: (context, playerId) =>
+    resolveNormalGrant(context, playerId, "CARD_EFFECT"),
+  discardCards: (context, playerId, count) =>
+    removeRandomArtifacts(context, playerId, count, "CARD_EFFECT"),
+  forgetMiracles: removeRandomLearnedMiracles,
+  assignGuardian: assignRandomGuardian,
+  applyBasicRecovery: resolveDirectInstructions
+};
+
+/**
+ * The effects of the attacking cards after they hurt a player. Returns the
+ * answers given so far, or null when the match waits for another one.
+ */
+function runDamageEffects(
+  context: EngineContext,
+  receiverId: string,
+  damage: number,
+  then: { kind: "NEXT_ATTACK" } | { kind: "DEFENSE"; defense: ResolvedDefense }
+): Record<string, CustomEffectAnswer> | null {
+  const pending = context.state.pendingAction;
+  if (damage <= 0 || pending?.kind !== "ATTACK") return {};
+  const steps = customEffectSteps(
+    context.state,
+    pending.attack.sourceCardDefinitionIds,
+    ["DAMAGE_DEALT"]
+  );
+  if (steps.length === 0) return {};
+  const finished = startCustomEffects(context, CUSTOM_EFFECT_RULES, {
+    seriesId: pending.attack.seriesId,
+    ownerId: pending.actionOwnerId,
+    opponentId: receiverId,
+    damage,
+    steps,
+    // The receiver has already answered the attack itself.
+    answers: { [receiverId]: { reflects: false, defense: 0 } },
+    suspendedAttack: pending,
+    then
+  });
+  return finished && answersForDefender(finished);
+}
+
+/** Being asked as the owner of returned effects is not an answer of one's own. */
+function answersForDefender({
+  run
+}: FinishedCustomEffects): Record<string, CustomEffectAnswer> {
+  return Object.fromEntries(
+    Object.entries(run.answers).filter(([playerId]) => playerId !== run.ownerId)
+  );
+}
+
+/** Returns whether the effects took over the completion of the attack. */
+function startAttackFinishedEffects(
+  context: EngineContext,
+  plan: AttackSeriesPlan
+): boolean {
+  const steps = customEffectSteps(context.state, plan.sourceCardDefinitionIds, [
+    "ATTACK_FINISHED"
+  ]);
+  if (steps.length === 0) return false;
+  const finished = startCustomEffects(context, CUSTOM_EFFECT_RULES, {
+    seriesId: plan.seriesId,
+    ownerId: plan.actionOwnerId,
+    opponentId: null,
+    steps,
+    suspendedAttack: null,
+    then: {
+      kind: "COMPLETE_ATTACK",
+      actionOwnerId: plan.actionOwnerId,
+      attackerGrantCount: plan.attackerGrantCount,
+      completion: plan.completion
+    }
+  });
+  if (finished) resumeAfterCustomEffects(context, finished);
+  return true;
+}
+
+/** Self effects and custom effects of the defense, then what follows them. */
+function continueAfterDamage(
+  context: EngineContext,
+  defense: ResolvedDefense,
+  answers: Readonly<Record<string, CustomEffectAnswer>>
+): void {
+  applySelfDefenseEffects(
+    context,
+    defense.defenderId,
+    defense.cardDefinitionIds
+  );
+  const pending = context.state.pendingAction;
+  if (pending?.kind !== "ATTACK") {
+    throw new Error("Attack state disappeared after damage");
+  }
+  const steps = defenseEffectSteps(context.state, defense);
+  if (
+    steps.length > 0 &&
+    startCustomEffects(context, CUSTOM_EFFECT_RULES, {
+      seriesId: pending.attack.seriesId,
+      ownerId: defense.defenderId,
+      opponentId: pending.attack.actorId,
+      damage: defense.receivedDamage,
+      steps,
+      answers,
+      suspendedAttack: pending,
+      then: { kind: "COUNTER", defense }
+    }) === null
+  ) {
+    return;
+  }
+  continueAfterDefenseEffects(context, defense);
+}
+
+function continueAfterDefenseEffects(
+  context: EngineContext,
+  defense: ResolvedDefense
+): void {
+  const pending = context.state.pendingAction;
+  if (pending?.kind !== "ATTACK") {
+    throw new Error("Attack state disappeared after damage");
+  }
+  if (
+    startCounterReaction(
+      context,
+      pending,
+      defense.defenderId,
+      [
+        ...defense.cardDefinitionIds,
+        ...defense.learnedMiracleDefinitionIds
+      ].map((cardDefinitionId) => knownDefinition(context.state, cardDefinitionId)),
+      defense.receivedDamage
+    )
+  ) {
+    return;
+  }
+  advanceAfterAttackStep(context, pending);
+}
+
+function resumeAfterCustomEffects(
+  context: EngineContext,
+  finished: FinishedCustomEffects
+): void {
+  const { then, ownerId } = finished.run;
+  switch (then.kind) {
+    case "DEFENSE":
+      continueAfterDamage(context, then.defense, answersForDefender(finished));
+      return;
+    case "COUNTER":
+      continueAfterDefenseEffects(context, then.defense);
+      return;
+    case "NEXT_ATTACK": {
+      const pending = context.state.pendingAction;
+      if (pending?.kind !== "ATTACK") {
+        throw new Error("Attack state disappeared after custom effects");
+      }
+      advanceAfterAttackStep(context, pending);
+      return;
+    }
+    case "COMPLETE_ATTACK":
+      completeAttack(
+        context,
+        then.actionOwnerId,
+        then.attackerGrantCount,
+        finished.defenseGrantCounts,
+        finished.revivalGrantCounts,
+        then.completion
+      );
+      return;
+    case "COMPLETE_GOODS":
+      if (maybeEndMatch(context)) return;
+      completeAttack(
+        context,
+        ownerId,
+        then.grantCount,
+        finished.defenseGrantCounts,
+        finished.revivalGrantCounts,
+        "FINISH_TURN"
+      );
+      return;
+  }
+}
+
+/** Uses a goods card with effects; null while it waits for an answer. */
+function useCustomGoods(
+  context: EngineContext,
+  input: {
+    seriesId: string;
+    ownerId: string;
+    targetId: string;
+    definition: CardDefinition;
+    asks: boolean;
+    grantCount: number;
+  }
+): FinishedCustomEffects | null {
+  const { cardDefinitionId } = input.definition;
+  const usesOpponent = directEffectTargetsEnemy(input.definition);
+  return startCustomEffects(context, CUSTOM_EFFECT_RULES, {
+    seriesId: input.seriesId,
+    ownerId: input.ownerId,
+    opponentId: usesOpponent ? input.targetId : null,
+    basicTargetId: usesOpponent ? input.ownerId : input.targetId,
+    asks: input.asks,
+    steps: [
+      ...(input.definition.instructions.length > 0
+        ? [{ cardDefinitionId, effectIndex: null }]
+        : []),
+      ...customEffectSteps(context.state, [cardDefinitionId], ["USED"])
+    ],
+    suspendedAttack: null,
+    then: { kind: "COMPLETE_GOODS", grantCount: input.grantCount }
+  });
 }
 
 const GUARDIAN_NAMES = [
@@ -3485,10 +3809,14 @@ function automaticActionCandidates(
   return candidates;
 }
 
-/** Recovery items (HP/MP boost, curse removal) may be used on any living player. */
+/**
+ * Recovery items (HP/MP boost, curse removal) may be used on any living player,
+ * unless a custom effect of the item needs the choice for an enemy.
+ */
 export function isSupportiveDirectAction(definition: CardDefinition): boolean {
   return (
     definition.instructions.length > 0 &&
+    !directEffectTargetsEnemy(definition) &&
     definition.instructions.every(
       (instruction) =>
         ((instruction.kind === "BOOST_HP" || instruction.kind === "BOOST_MP") &&
@@ -3498,8 +3826,9 @@ export function isSupportiveDirectAction(definition: CardDefinition): boolean {
   );
 }
 
-function directEffectTargetsEnemy(definition: CardDefinition): boolean {
+export function directEffectTargetsEnemy(definition: CardDefinition): boolean {
   return (
+    customGoodsUseOpponent(definition) ||
     instructionsOfKind(definition, "ADD_CALAMITY").some(
       ({ timing }) => timing === "IMMEDIATE"
     ) ||
@@ -3726,14 +4055,35 @@ function continueConfusionActions(context: EngineContext): void {
       candidate.source
     );
     if (candidate.type === "DIRECT") {
-      resolveDirectInstructions(
-        context,
-        slot.playerId,
-        targetPlayerId,
-        candidate.source.definition
-      );
+      const { definition } = candidate.source;
+      const finished = definition.effects
+        ? useCustomGoods(context, {
+            seriesId: `${context.state.matchId}:phenomenon-action:${context.state.eventSequence + 1}`,
+            ownerId: slot.playerId,
+            targetId: targetPlayerId,
+            definition,
+            asks: false,
+            grantCount
+          })
+        : null;
+      if (!finished) {
+        resolveDirectInstructions(
+          context,
+          slot.playerId,
+          targetPlayerId,
+          definition
+        );
+      }
       for (let index = 0; index < grantCount; index += 1) {
         resolveNormalGrant(context, slot.playerId, "CARD_USED");
+      }
+      for (const [playerId, count] of grantCountEntries(
+        context.state,
+        finished?.revivalGrantCounts ?? {}
+      )) {
+        for (let index = 0; index < count; index += 1) {
+          resolveNormalGrant(context, playerId, "CARD_USED");
+        }
       }
       if (maybeEndMatch(context)) return;
       emit(context, {
@@ -3784,6 +4134,7 @@ function continueConfusionActions(context: EngineContext): void {
       completion: "RESUME_PHENOMENON"
     };
     if (startAttackSeriesStep(context, plan, 0, 1)) return;
+    if (startAttackFinishedEffects(context, plan)) return;
     completeAttack(
       context,
       slot.playerId,
@@ -4151,7 +4502,9 @@ export function isSupportedDirectAction(definition: CardDefinition): boolean {
   if (definition.category !== "MIRACLE" && definition.category !== "GOODS") {
     return false;
   }
-  const hasDirectEffect = definition.instructions.some(
+  const hasDirectEffect = definition.effects?.some(
+    ({ when }) => when === "USED"
+  ) || definition.instructions.some(
     (instruction) =>
       instruction.kind === "BOOST_HP" ||
       instruction.kind === "BOOST_MP" ||
@@ -4404,6 +4757,18 @@ function handleDirectAction(
     });
   }
 
+  if (definition.effects) {
+    const finished = useCustomGoods(context, {
+      seriesId: command.commandId,
+      ownerId: actor.playerId,
+      targetId: target.playerId,
+      definition,
+      asks: true,
+      grantCount: sources.length
+    });
+    if (finished) resumeAfterCustomEffects(context, finished);
+    return null;
+  }
   if (targetsEnemy || (supportive && target.playerId !== actor.playerId)) {
     startTargetedCardReaction(context, {
       seriesId: command.commandId,
@@ -4783,7 +5148,10 @@ function handleDeclareAction(
     attackerGrantCount: sources.length,
     completion: "FINISH_TURN"
   };
-  if (!startAttackSeriesStep(context, plan, 0, 1)) {
+  if (
+    !startAttackSeriesStep(context, plan, 0, 1) &&
+    !startAttackFinishedEffects(context, plan)
+  ) {
     completeAttack(
       context,
       command.actorId,
@@ -4794,6 +5162,47 @@ function handleDeclareAction(
     );
   }
   return null;
+}
+
+/**
+ * Self effects of the defense (夢見る帽子: 夢 and 神器一新) resolve after the
+ * attack's outcome is shown, as in the original: 無事 → 夢 → 神器一新.
+ */
+function applySelfDefenseEffects(
+  context: EngineContext,
+  defenderId: string,
+  cardDefinitionIds: readonly string[]
+): void {
+  if (!context.state.players[defenderId]?.alive) return;
+  for (const cardDefinitionId of cardDefinitionIds) {
+    const definition = knownDefinition(context.state, cardDefinitionId);
+    for (const instruction of instructionsOfKind(definition, "ADD_CALAMITY")) {
+      if (instruction.timing === "SELF") {
+        applyCalamityEffect(context, defenderId, instruction.calamity);
+      }
+    }
+    if (hasSpecialEffect(definition, "REDRAW_HAND")) {
+      redrawArtifactHand(context, defenderId);
+    }
+  }
+}
+
+/**
+ * How a card can answer a card that is not an attack, or null when it cannot.
+ * The legal actions and the validation of a reaction both rely on this.
+ */
+export function targetedCardAnswer(
+  definition: CardDefinition,
+  deferred: DeferredTargetedCardEffect | null
+): { reflects: boolean; defense: number } | null {
+  const reflects = hasSpecialEffect(definition, "REFLECT_ANYTHING");
+  const defense =
+    deferred?.kind === "CUSTOM_EFFECT"
+      ? customEffectDefense(definition, deferred)
+      : null;
+  return reflects || defense !== null
+    ? { reflects, defense: defense ?? 0 }
+    : null;
 }
 
 /** Whether the card is being sold, so that its owner cannot use it meanwhile. */
@@ -4916,14 +5325,20 @@ function handleReaction(
       pending.attack.attackKind,
       effectiveAttackElement
     );
-    if (
-      pending.attack.attackKind === "TARGETED_CARD" &&
-      reactionEffect !== "REFLECT"
-    ) {
+    if (pending.attack.attackKind === "TARGETED_CARD") {
+      const answer = targetedCardAnswer(
+        definition,
+        pending.deferredTargetedCardEffect
+      );
+      if (answer) {
+        defenseValues.push(answer.defense);
+        totalDefense += answer.defense;
+        continue;
+      }
       return fail(
         context.state,
         "INVALID_CARD_SELECTION",
-        "Only an anything-reflection card can react to a non-attack card"
+        "This card cannot react to a non-attack card"
       );
     }
     const canDefend =
@@ -5045,28 +5460,6 @@ function handleReaction(
       });
     }
   }
-  // Self effects of the defense (夢見る帽子: 夢 and 神器一新) resolve after the
-  // attack's outcome is shown, as in the original: 無事 → 夢 → 神器一新.
-  const applySelfDefenseEffects = (): void => {
-    if (!context.state.players[command.actorId]?.alive) return;
-    for (const { definition } of cards) {
-      for (const instruction of instructionsOfKind(
-        definition,
-        "ADD_CALAMITY"
-      )) {
-        if (instruction.timing === "SELF") {
-          applyCalamityEffect(
-            context,
-            command.actorId,
-            instruction.calamity
-          );
-        }
-      }
-      if (hasSpecialEffect(definition, "REDRAW_HAND")) {
-        redrawArtifactHand(context, command.actorId);
-      }
-    }
-  };
   for (const { miracle, definition } of learnedDefinitions) {
     emit(context, {
       type: "MIRACLE_CAST",
@@ -5089,18 +5482,41 @@ function handleReaction(
   if (committedPending?.kind !== "ATTACK") {
     throw new Error("Attack state disappeared during reaction");
   }
+  const defense: ResolvedDefense = {
+    defenderId: command.actorId,
+    cardDefinitionIds: cards.map(({ definition }) => definition.cardDefinitionId),
+    learnedMiracleDefinitionIds: learnedDefinitions.map(
+      ({ definition }) => definition.cardDefinitionId
+    ),
+    receivedDamage: 0
+  };
+  const applySelfEffects = (): void =>
+    applySelfDefenseEffects(
+      context,
+      defense.defenderId,
+      defense.cardDefinitionIds
+    );
+  if (pending.deferredTargetedCardEffect?.kind === "CUSTOM_EFFECT") {
+    const finished = answerCustomEffect(
+      context,
+      CUSTOM_EFFECT_RULES,
+      committedPending,
+      { reflects: effect === "REFLECT", defense: totalDefense, applySelfEffects }
+    );
+    if (finished) resumeAfterCustomEffects(context, finished);
+    return null;
+  }
   if (effect === "BLOCK") {
     emit(context, {
       type: "ATTACK_STOPPED",
       attackId: pending.attack.attackId,
       playerId: command.actorId
     });
-    applySelfDefenseEffects();
-    advanceAfterAttackStep(context, committedPending);
+    continueAfterDamage(context, defense, {});
     return null;
   }
   if (effect === "REFLECT" || effect === "BOUNCE") {
-    applySelfDefenseEffects();
+    applySelfEffects();
     if (pending.attack.reactionDepth >= MAX_REACTION_CHAIN_DEPTH) {
       emit(context, {
         type: "REACTION_CHAIN_ABORTED",
@@ -5148,12 +5564,19 @@ function handleReaction(
       redirectedTargetPlayerId === command.actorId ||
       !context.state.players[redirectedTargetPlayerId]?.alive
     ) {
-      resolvePendingAttackDamage(
+      const damage = resolvePendingAttackDamage(
         context,
         redirectedPending,
         redirectedTargetPlayerId,
         0
       );
+      if (
+        runDamageEffects(context, redirectedTargetPlayerId, damage, {
+          kind: "NEXT_ATTACK"
+        }) === null
+      ) {
+        return null;
+      }
       const resolvedRedirect = context.state.pendingAction;
       if (resolvedRedirect?.kind !== "ATTACK") {
         throw new Error("Redirected attack state disappeared after damage");
@@ -5175,32 +5598,28 @@ function handleReaction(
     return null;
   }
 
-  const receivedDamage =
-    pending.attack.attackKind === "TARGETED_CARD"
-      ? 0
-      : resolvePendingAttackDamage(
-          context,
-          committedPending,
-          command.actorId,
-          totalDefense
-        );
-  applySelfDefenseEffects();
-  if (pending.attack.attackKind !== "TARGETED_CARD") {
-    if (startCounterReaction(
-      context,
-      committedPending,
-      command.actorId,
-      reactionDefinitions,
-      receivedDamage
-    )) {
-      return null;
+  if (pending.attack.attackKind === "TARGETED_CARD") {
+    applySelfEffects();
+    const resolvedPending = context.state.pendingAction;
+    if (resolvedPending?.kind !== "ATTACK") {
+      throw new Error("Attack state disappeared after a reaction");
     }
+    advanceAfterAttackStep(context, resolvedPending);
+    return null;
   }
-  const resolvedPending = context.state.pendingAction;
-  if (resolvedPending?.kind !== "ATTACK") {
-    throw new Error("Attack state disappeared after damage");
-  }
-  advanceAfterAttackStep(context, resolvedPending);
+  defense.receivedDamage = resolvePendingAttackDamage(
+    context,
+    committedPending,
+    command.actorId,
+    totalDefense
+  );
+  const answers = runDamageEffects(
+    context,
+    command.actorId,
+    defense.receivedDamage,
+    { kind: "DEFENSE", defense }
+  );
+  if (answers) continueAfterDamage(context, defense, answers);
   return null;
 }
 
